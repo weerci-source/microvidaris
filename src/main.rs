@@ -1,4 +1,4 @@
-use microvidaris::{cli, keys, locale::Locale};
+use microvidaris::{cli, locale::Locale};
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
@@ -11,7 +11,7 @@ fn main() -> ExitCode {
             eprintln!("{}", cli::error_message(&error, locale));
             let code = error.exit_code();
             if code == 2 {
-                eprintln!("{}", locale.translate(keys::CLI_USAGE_HINT, &[]));
+                eprintln!("{}", locale.translate("cli_usage_hint", &[]));
             }
             ExitCode::from(code)
         }

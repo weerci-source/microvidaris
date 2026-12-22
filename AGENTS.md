@@ -12,6 +12,8 @@
   [об ошибках](docs/error-handling.md), [об интерфейсе](docs/ui-kit.md)
   и [о доступе к SQLite и тестировании](docs/database-and-testing.md).
 - Новые зависимости добавляй только при необходимости и документируй решение.
+- Храни пользовательский текст в `locales/ru.json` и `locales/en.json`.
+  Указывай ключи в местах использования без отдельного файла констант.
 - Запускай cargo fmt --all, cargo check --all-targets --locked,
   cargo test --locked и cargo clippy --all-targets --locked -- -D warnings.
   Не утверждай, что аппаратные тесты пройдены, если они не запускались.

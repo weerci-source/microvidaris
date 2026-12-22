@@ -16,3 +16,6 @@ path = "src/main.rs"
 
 [target.'cfg(all(target_os = "linux", target_pointer_width = "64"))'.dependencies]
 microvidaris-v4l2 = { path = "crates/native-v4l2" }
+
+[dependencies]
+serde_json = "1.0.157"

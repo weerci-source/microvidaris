@@ -2,28 +2,10 @@ use crate::{
     backend::{self, CaptureOptions},
     capabilities::{DeviceCapabilities, FrameInterval, FrameSize},
     error::{ErrorCode, ToolError, UsageError},
-    keys,
     locale::Locale,
     Error, Result,
 };
 use std::{ffi::OsString, path::PathBuf};
-
-pub const HELP: &str = "\
-Microvidaris CLI 0.1 — Linux V4L2 diagnostics
-
-Usage:
-  microvidaris-cli doctor
-  microvidaris-cli list
-  microvidaris-cli probe DEVICE
-  microvidaris-cli capabilities DEVICE
-  microvidaris-cli capture DEVICE OUTPUT.png [--size WIDTHxHEIGHT]
-                           [--fps FPS] [--input-format FORMAT]
-  microvidaris-cli --help
-  microvidaris-cli --version
-
-DEVICE: explicit /dev/videoN or a stable /dev/v4l/by-id/... link.
-No camera is opened automatically. Output files are never overwritten.
-";
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
@@ -110,13 +92,19 @@ pub fn execute(action: Action) -> Result<()> {
 
 pub fn execute_localized(action: Action, locale: Locale) -> Result<()> {
     match action {
-        Action::Help => print!("{HELP}"),
+        Action::Help => print!(
+            "{}",
+            locale.translate("cli_help", &[env!("CARGO_PKG_VERSION").into()])
+        ),
         Action::Version => println!("microvidaris-cli {}", env!("CARGO_PKG_VERSION")),
         Action::Doctor => {
             let mut failed = false;
             for (name, version) in backend::tool_versions() {
                 match version {
-                    Ok(version) => println!("{name}: OK ({version})"),
+                    Ok(version) => println!(
+                        "{}",
+                        locale.translate("cli_tool_ok", &[name.into(), version])
+                    ),
                     Err(error) => {
                         failed = true;
                         eprintln!("{}", error_message(&error, locale));
@@ -130,31 +118,46 @@ pub fn execute_localized(action: Action, locale: Locale) -> Result<()> {
         Action::List => {
             let devices = backend::discover()?;
             if devices.is_empty() {
-                println!("No V4L2 video nodes found.");
+                println!("{}", locale.translate("cli_list_empty", &[]));
             }
             for device in devices {
                 println!("{} — {}", device.node.display(), device.name);
-                println!("  Preferred path: {}", device.preferred_path().display());
+                println!(
+                    "  {}",
+                    locale.translate(
+                        "cli_list_preferred_path",
+                        &[device.preferred_path().display().to_string()]
+                    )
+                );
                 for path in device.by_id.iter().chain(&device.by_path) {
-                    println!("  Alias: {}", path.display());
+                    println!(
+                        "  {}",
+                        locale.translate("cli_list_alias", &[path.display().to_string()])
+                    );
                 }
             }
-            println!("Use probe to verify video capture capabilities of a particular node.");
+            println!("{}", locale.translate("cli_list_probe_hint", &[]));
         }
         Action::Probe(device) => {
             let report = backend::probe(&device)?;
             println!(
-                "Device: {}\n\n=== Information ===\n{}\n=== Formats ===\n{}\n=== Controls ===\n{}",
-                device.display(),
+                "{}\n\n=== {} ===\n{}\n=== {} ===\n{}\n=== {} ===\n{}",
+                locale.translate("cli_device_heading", &[device.display().to_string()]),
+                locale.translate("cli_probe_information", &[]),
                 report.information,
+                locale.translate("cli_probe_formats", &[]),
                 report.formats,
+                locale.translate("cli_probe_controls", &[]),
                 report.controls
             );
         }
         Action::Capabilities(device) => {
             let report = backend::capabilities(&device)?;
-            println!("Device: {}", device.display());
-            print_capabilities(&report);
+            println!(
+                "{}",
+                locale.translate("cli_device_heading", &[device.display().to_string()])
+            );
+            print_capabilities(&report, locale);
         }
         Action::Capture {
             device,
@@ -163,34 +166,58 @@ pub fn execute_localized(action: Action, locale: Locale) -> Result<()> {
         } => {
             let info = backend::capture(&device, &output, &options)?;
             println!(
-                "Saved {}: {}x{}, {} bytes (PNG)",
-                output.display(),
-                info.width,
-                info.height,
-                info.bytes
+                "{}",
+                locale.translate(
+                    "cli_capture_saved",
+                    &[
+                        output.display().to_string(),
+                        info.width.to_string(),
+                        info.height.to_string(),
+                        info.bytes.to_string(),
+                    ]
+                )
             );
             if let Some((width, height)) = options
                 .size
                 .filter(|size| *size != (info.width, info.height))
             {
                 let message = locale.translate(
-                    keys::CAPTURE_SIZE_ADJUSTED,
+                    "capture_size_adjusted",
                     &[
                         format!("{width}x{height}"),
                         format!("{}x{}", info.width, info.height),
                     ],
                 );
-                eprintln!("{}", locale.translate(keys::CLI_WARNING, &[message]));
+                eprintln!("{}", locale.translate("cli_warning", &[message]));
             }
         }
     }
     Ok(())
 }
 
-fn print_capabilities(report: &DeviceCapabilities) {
+fn print_capabilities(report: &DeviceCapabilities, locale: Locale) {
     println!("{} ({})", report.card, report.driver);
-    println!("Video capture: {}", report.captures_video());
-    println!("Metadata capture: {}", report.captures_metadata());
+    let yes_no = |enabled| {
+        locale.translate(
+            if enabled {
+                "cli_enabled"
+            } else {
+                "cli_disabled"
+            },
+            &[],
+        )
+    };
+    println!(
+        "{}",
+        locale.translate("cli_capabilities_video", &[yes_no(report.captures_video())])
+    );
+    println!(
+        "{}",
+        locale.translate(
+            "cli_capabilities_metadata",
+            &[yes_no(report.captures_metadata())]
+        )
+    );
     for format in &report.formats {
         println!("{} ({})", format.fourcc, format.description);
         for size in &format.sizes {
@@ -198,52 +225,59 @@ fn print_capabilities(report: &DeviceCapabilities) {
                 FrameSize::Discrete { size, intervals } => {
                     println!("  {size}");
                     for interval in intervals {
-                        match interval {
-                            FrameInterval::Discrete {
-                                period,
-                                reported_fps: Some(fps),
-                            } => println!("    {} s ({fps} fps)", period.as_secs_f64()),
-                            FrameInterval::Discrete {
-                                period,
-                                reported_fps: None,
-                            } => println!("    {} s", period.as_secs_f64()),
-                            FrameInterval::Continuous { min, max } => println!(
-                                "    {}–{} s (continuous)",
-                                min.as_secs_f64(),
-                                max.as_secs_f64()
-                            ),
-                            FrameInterval::Stepwise { min, max, step } => println!(
-                                "    {}–{} s (step {} s)",
-                                min.as_secs_f64(),
-                                max.as_secs_f64(),
-                                step.as_secs_f64()
-                            ),
-                        }
+                        println!("    {}", interval_text(interval, locale));
                     }
                 }
-                FrameSize::Continuous { min, max } => println!("  {min}–{max} (continuous)"),
-                FrameSize::Stepwise { min, max, step } => println!("  {min}–{max} (step {step})"),
+                FrameSize::Continuous { min, max } => println!(
+                    "  {}",
+                    locale.translate("cli_size_continuous", &[min.to_string(), max.to_string()])
+                ),
+                FrameSize::Stepwise { min, max, step } => println!(
+                    "  {}",
+                    locale.translate(
+                        "cli_size_stepwise",
+                        &[min.to_string(), max.to_string(), step.to_string()]
+                    )
+                ),
             }
         }
     }
-    println!("Controls: {}", report.controls.len());
+    println!(
+        "{}",
+        locale.translate("cli_controls_count", &[report.controls.len().to_string()])
+    );
     for control in &report.controls {
         println!(
             "  {} (0x{:08x}, {:?})",
             control.name, control.id, control.kind
         );
         if !control.flags.is_empty() {
-            println!("    Flags: {:?}", control.flags);
+            println!(
+                "    {}",
+                locale.translate("cli_control_flags", &[format!("{:?}", control.flags)])
+            );
         }
         if let (Some(min), Some(max), Some(step)) = (control.minimum, control.maximum, control.step)
         {
-            println!("    Range: {min}–{max} (step {step})");
+            println!(
+                "    {}",
+                locale.translate(
+                    "cli_control_range",
+                    &[min.to_string(), max.to_string(), step.to_string()]
+                )
+            );
         }
         if let Some(value) = &control.current {
-            println!("    Current: {value:?}");
+            println!(
+                "    {}",
+                locale.translate("cli_control_current", &[format!("{value:?}")])
+            );
         }
         if let Some(value) = &control.default {
-            println!("    Default: {value:?}");
+            println!(
+                "    {}",
+                locale.translate("cli_control_default", &[format!("{value:?}")])
+            );
         }
         for entry in &control.menu {
             let label = entry
@@ -255,16 +289,44 @@ fn print_capabilities(report: &DeviceCapabilities) {
     }
 }
 
+fn interval_text(interval: &FrameInterval, locale: Locale) -> String {
+    match interval {
+        FrameInterval::Discrete {
+            period,
+            reported_fps: Some(fps),
+        } => locale.translate(
+            "cli_interval_with_fps",
+            &[period.as_secs_f64().to_string(), fps.to_string()],
+        ),
+        FrameInterval::Discrete {
+            period,
+            reported_fps: None,
+        } => locale.translate("cli_interval_seconds", &[period.as_secs_f64().to_string()]),
+        FrameInterval::Continuous { min, max } => locale.translate(
+            "cli_interval_continuous",
+            &[min.as_secs_f64().to_string(), max.as_secs_f64().to_string()],
+        ),
+        FrameInterval::Stepwise { min, max, step } => locale.translate(
+            "cli_interval_stepwise",
+            &[
+                min.as_secs_f64().to_string(),
+                max.as_secs_f64().to_string(),
+                step.as_secs_f64().to_string(),
+            ],
+        ),
+    }
+}
+
 pub fn error_message(error: &Error, locale: Locale) -> String {
     let details = error.details();
     let mut message = locale.translate_error(&details);
     if details.code == ErrorCode::Usage {
-        message = locale.translate(keys::CLI_INVALID_ARGUMENTS, &[message]);
+        message = locale.translate("cli_invalid_arguments", &[message]);
     }
-    let mut message = locale.translate(keys::CLI_ERROR, &[message]);
+    let mut message = locale.translate("cli_error", &[message]);
     if error.cleanup_error().is_some() {
         message.push_str(". ");
-        message.push_str(&locale.translate(keys::CAPTURE_CLEANUP_FAILED, &[]));
+        message.push_str(&locale.translate("capture_cleanup_failed", &[]));
     }
     message
 }

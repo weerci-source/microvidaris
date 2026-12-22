@@ -1,6 +1,16 @@
 //! Localize public message keys at the presentation boundary.
 
-use crate::{error::ErrorDetails, keys};
+use crate::error::ErrorDetails;
+use std::{collections::BTreeMap, sync::LazyLock};
+
+type Dictionary = BTreeMap<String, String>;
+
+static ENGLISH: LazyLock<Dictionary> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../locales/en.json")).expect("valid English language file")
+});
+static RUSSIAN: LazyLock<Dictionary> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("../locales/ru.json")).expect("valid Russian language file")
+});
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Locale {
@@ -33,49 +43,67 @@ impl Locale {
     }
 
     pub fn translate(self, key: &str, args: &[String]) -> String {
-        let translated = keys::message(key)
-            .filter(|message| message.arguments == args.len())
-            .and_then(|message| interpolate(self.template(message), args));
-        translated.unwrap_or_else(|| {
-            keys::message(keys::UNKNOWN_ERROR)
-                .map_or_else(String::new, |message| self.template(message).to_owned())
-        })
+        let dictionary = self.dictionary();
+        dictionary
+            .get(key)
+            .and_then(|template| interpolate(template, args))
+            .unwrap_or_else(|| {
+                dictionary
+                    .get("unknown_error")
+                    .cloned()
+                    .unwrap_or_else(|| "unknown_error".to_owned())
+            })
     }
 
-    fn template(self, message: &keys::Message) -> &'static str {
+    fn dictionary(self) -> &'static Dictionary {
         match self {
-            Self::English => message.en,
-            Self::Russian => message.ru,
+            Self::English => &ENGLISH,
+            Self::Russian => &RUSSIAN,
         }
     }
 }
 
 fn interpolate(mut template: &str, args: &[String]) -> Option<String> {
     let mut result = String::new();
+    let mut required = 0;
     while let Some((before, rest)) = template.split_once('{') {
         let (index, after) = rest.split_once('}')?;
-        let value = args.get(index.parse::<usize>().ok()?)?;
+        let index = index.parse::<usize>().ok()?;
+        let value = args.get(index)?;
+        required = required.max(index + 1);
         result.push_str(before);
         result.push_str(value);
         template = after;
     }
     result.push_str(template);
-    Some(result)
+    (args.len() == required).then_some(result)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::BTreeSet;
 
     #[test]
-    fn every_message_has_valid_templates_in_both_languages() {
-        for key in keys::ALL {
-            let message = keys::message(key).unwrap();
-            let args: Vec<_> = (0..message.arguments)
+    fn language_files_have_matching_keys_and_positioned_arguments() {
+        assert!(ENGLISH.keys().eq(RUSSIAN.keys()));
+        assert!(ENGLISH.contains_key("unknown_error"));
+        for (key, english) in ENGLISH.iter() {
+            let russian = &RUSSIAN[key];
+            let positions = |template: &str| {
+                template
+                    .split('{')
+                    .skip(1)
+                    .map(|part| part.split_once('}').unwrap().0.parse::<usize>().unwrap())
+                    .collect::<BTreeSet<_>>()
+            };
+            let indices = positions(english);
+            assert_eq!(indices, positions(russian), "{key}");
+            let args: Vec<_> = (0..indices.len())
                 .map(|i| format!("argument_{i}"))
                 .collect();
-            for locale in [Locale::English, Locale::Russian] {
-                let translated = interpolate(locale.template(message), &args).unwrap();
+            for template in [english, russian] {
+                let translated = interpolate(template, &args).unwrap();
                 assert!(!translated.is_empty(), "{key}");
                 assert!(!translated.contains(['{', '}']), "{key}: {translated}");
                 for arg in &args {
@@ -89,11 +117,11 @@ mod tests {
     fn positional_arguments_can_change_order_and_are_interpolated_once() {
         let args = ["probe{1}".into(), "DEVICE".into()];
         assert_eq!(
-            Locale::Russian.translate(keys::USAGE_MISSING_ARGUMENT, &args),
+            Locale::Russian.translate("usage_missing_argument", &args),
             "укажите DEVICE для команды probe{1}"
         );
         assert_eq!(
-            Locale::English.translate(keys::USAGE_MISSING_ARGUMENT, &args),
+            Locale::English.translate("usage_missing_argument", &args),
             "probe{1} requires DEVICE"
         );
     }
@@ -105,7 +133,14 @@ mod tests {
             "Произошла неизвестная ошибка"
         );
         assert_eq!(
-            Locale::English.translate(keys::USAGE_MISSING_ARGUMENT, &[]),
+            Locale::English.translate("usage_missing_argument", &[]),
+            "An unknown error occurred"
+        );
+        assert_eq!(
+            Locale::English.translate(
+                "usage_missing_argument",
+                &["probe".into(), "DEVICE".into(), "extra".into()]
+            ),
             "An unknown error occurred"
         );
     }

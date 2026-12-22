@@ -14,6 +14,22 @@ fn help_does_not_require_hardware() {
 }
 
 #[test]
+fn help_uses_the_embedded_russian_language_file() {
+    let result = cli()
+        .env("LC_ALL", "ru_RU.UTF-8")
+        .current_dir(std::env::temp_dir())
+        .arg("--help")
+        .output()
+        .unwrap();
+    assert!(result.status.success());
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(stdout.contains("Использование:"));
+    assert!(stdout.contains("capture DEVICE"));
+    assert!(stdout.contains(env!("CARGO_PKG_VERSION")));
+    assert!(result.stderr.is_empty());
+}
+
+#[test]
 fn version_is_reported() {
     let result = cli().arg("--version").output().unwrap();
     assert!(result.status.success());
@@ -57,6 +73,23 @@ fn rejects_non_camera() {
     let result = cli().args(["probe", "/dev/null"]).output().unwrap();
     assert_eq!(result.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&result.stderr).contains("is not a V4L2 video node"));
+}
+
+#[test]
+fn doctor_reports_an_unavailable_timeout_once() {
+    let result = cli()
+        .env("PATH", "/dev/null")
+        .arg("doctor")
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert_eq!(stderr.lines().count(), 2, "{stderr}");
+    assert!(
+        stderr.starts_with("Error: could not start GNU timeout (coreutils)"),
+        "{stderr}"
+    );
 }
 
 #[test]

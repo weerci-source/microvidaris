@@ -8,7 +8,6 @@ pub mod backend;
 pub mod capabilities;
 pub mod cli;
 pub mod error;
-pub mod keys;
 pub mod locale;
 
 pub use error::{Error, Result};

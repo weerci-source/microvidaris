@@ -1,4 +1,4 @@
-use crate::{capabilities::ReportField, keys};
+use crate::capabilities::ReportField;
 use std::{
     error,
     ffi::OsString,
@@ -221,66 +221,66 @@ impl Error {
     pub fn key(&self) -> &'static str {
         match self {
             Self::Usage(reason) => match reason {
-                UsageError::UnknownCommand(_) => keys::USAGE_UNKNOWN_COMMAND,
-                UsageError::UnexpectedArgument(_) => keys::USAGE_UNEXPECTED_ARGUMENT,
-                UsageError::MissingArgument { .. } => keys::USAGE_MISSING_ARGUMENT,
-                UsageError::MissingOptionValue(_) => keys::USAGE_MISSING_OPTION_VALUE,
+                UsageError::UnknownCommand(_) => "usage_unknown_command",
+                UsageError::UnexpectedArgument(_) => "usage_unexpected_argument",
+                UsageError::MissingArgument { .. } => "usage_missing_argument",
+                UsageError::MissingOptionValue(_) => "usage_missing_option_value",
                 UsageError::NonUtf8OptionValue => "usage_non_utf8_option_value",
-                UsageError::UnknownOrRepeatedOption(_) => keys::USAGE_UNKNOWN_OR_REPEATED_OPTION,
-                UsageError::InvalidSizeSyntax => keys::USAGE_INVALID_SIZE_SYNTAX,
-                UsageError::InvalidWidth(_) => keys::USAGE_INVALID_WIDTH,
-                UsageError::InvalidHeight(_) => keys::USAGE_INVALID_HEIGHT,
-                UsageError::InvalidFps(_) => keys::USAGE_INVALID_FPS,
-                UsageError::SizeOutOfRange => keys::USAGE_SIZE_OUT_OF_RANGE,
-                UsageError::FpsOutOfRange => keys::USAGE_FPS_OUT_OF_RANGE,
-                UsageError::InvalidInputFormat => keys::USAGE_INVALID_INPUT_FORMAT,
-                UsageError::InvalidOutputExtension => keys::USAGE_INVALID_OUTPUT_EXTENSION,
+                UsageError::UnknownOrRepeatedOption(_) => "usage_unknown_or_repeated_option",
+                UsageError::InvalidSizeSyntax => "usage_invalid_size_syntax",
+                UsageError::InvalidWidth(_) => "usage_invalid_width",
+                UsageError::InvalidHeight(_) => "usage_invalid_height",
+                UsageError::InvalidFps(_) => "usage_invalid_fps",
+                UsageError::SizeOutOfRange => "usage_size_out_of_range",
+                UsageError::FpsOutOfRange => "usage_fps_out_of_range",
+                UsageError::InvalidInputFormat => "usage_invalid_input_format",
+                UsageError::InvalidOutputExtension => "usage_invalid_output_extension",
             },
             Self::Device { reason, .. } => match reason {
-                DeviceError::RelativePath => keys::DEVICE_RELATIVE_PATH,
-                DeviceError::NotVideoNode => keys::DEVICE_NOT_VIDEO_NODE,
-                DeviceError::NotCharacterDevice => keys::DEVICE_NOT_CHARACTER_DEVICE,
-                DeviceError::InvalidCapabilities(_) => keys::DEVICE_CAPABILITIES_INVALID,
+                DeviceError::RelativePath => "device_relative_path",
+                DeviceError::NotVideoNode => "device_not_video_node",
+                DeviceError::NotCharacterDevice => "device_not_character_device",
+                DeviceError::InvalidCapabilities(_) => "device_capabilities_invalid",
                 DeviceError::Resolve(source) | DeviceError::Inspect(source) => {
                     match source.kind() {
-                        io::ErrorKind::NotFound => keys::DEVICE_NOT_FOUND,
-                        io::ErrorKind::PermissionDenied => keys::DEVICE_ACCESS_DENIED,
-                        _ => keys::DEVICE_INSPECTION_FAILED,
+                        io::ErrorKind::NotFound => "device_not_found",
+                        io::ErrorKind::PermissionDenied => "device_access_denied",
+                        _ => "device_inspection_failed",
                     }
                 }
             },
             Self::Io { operation, .. } => match operation {
-                IoOperation::ReadDirectory => keys::IO_READ_DIRECTORY_FAILED,
-                IoOperation::ReadEntry => keys::IO_READ_ENTRY_FAILED,
-                IoOperation::ResolvePath => keys::IO_RESOLVE_PATH_FAILED,
-                IoOperation::InspectPath => keys::IO_INSPECT_PATH_FAILED,
+                IoOperation::ReadDirectory => "io_read_directory_failed",
+                IoOperation::ReadEntry => "io_read_entry_failed",
+                IoOperation::ResolvePath => "io_resolve_path_failed",
+                IoOperation::InspectPath => "io_inspect_path_failed",
             },
             Self::Tool(reason) => match reason {
-                ToolError::ChecksFailed => keys::TOOL_CHECKS_FAILED,
-                ToolError::Start { .. } => keys::TOOL_START_FAILED,
+                ToolError::ChecksFailed => "tool_checks_failed",
+                ToolError::Start { .. } => "tool_start_failed",
                 ToolError::Exit { reason, .. } => match reason {
-                    ToolExitReason::Timeout => keys::TOOL_TIMEOUT,
-                    ToolExitReason::Terminated => keys::TOOL_TERMINATED,
-                    ToolExitReason::Unavailable => keys::TOOL_UNAVAILABLE,
-                    ToolExitReason::Busy => keys::DEVICE_BUSY,
-                    ToolExitReason::Disconnected => keys::DEVICE_DISCONNECTED,
-                    ToolExitReason::AccessDenied => keys::DEVICE_ACCESS_DENIED,
-                    ToolExitReason::UnsupportedMode => keys::CAPTURE_UNSUPPORTED_MODE,
-                    ToolExitReason::Failed => keys::TOOL_FAILED,
+                    ToolExitReason::Timeout => "tool_timeout",
+                    ToolExitReason::Terminated => "tool_terminated",
+                    ToolExitReason::Unavailable => "tool_unavailable",
+                    ToolExitReason::Busy => "device_busy",
+                    ToolExitReason::Disconnected => "device_disconnected",
+                    ToolExitReason::AccessDenied => "device_access_denied",
+                    ToolExitReason::UnsupportedMode => "capture_unsupported_mode",
+                    ToolExitReason::Failed => "tool_failed",
                 },
             },
             Self::Capture(reason) => match reason {
-                CaptureError::MissingPngHeader => keys::CAPTURE_MISSING_PNG_HEADER,
-                CaptureError::InvalidPngDimensions => keys::CAPTURE_INVALID_PNG_DIMENSIONS,
-                CaptureError::OutputExists { .. } => keys::CAPTURE_OUTPUT_EXISTS,
+                CaptureError::MissingPngHeader => "capture_missing_png_header",
+                CaptureError::InvalidPngDimensions => "capture_invalid_png_dimensions",
+                CaptureError::OutputExists { .. } => "capture_output_exists",
                 CaptureError::InspectOutput { source, .. } => {
-                    output_error_key(source, keys::CAPTURE_INSPECT_OUTPUT_FAILED)
+                    output_error_key(source, "capture_inspect_output_failed")
                 }
                 CaptureError::CreateOutput { source, .. } => {
-                    output_error_key(source, keys::CAPTURE_CREATE_OUTPUT_FAILED)
+                    output_error_key(source, "capture_create_output_failed")
                 }
                 CaptureError::WriteOutput { source, .. } => {
-                    output_error_key(source, keys::CAPTURE_WRITE_OUTPUT_FAILED)
+                    output_error_key(source, "capture_write_output_failed")
                 }
             },
         }
@@ -301,7 +301,6 @@ impl Error {
                         .into_owned()
                 })
                 .collect(),
-            Self::Tool(ToolError::Start { program, .. }) => vec![(*program).into()],
             Self::Tool(ToolError::Exit { program, .. }) if self.code() == ErrorCode::Tool => {
                 vec![(*program).into()]
             }
@@ -327,11 +326,11 @@ impl Error {
 
 fn output_error_key(source: &io::Error, fallback: &'static str) -> &'static str {
     match source.kind() {
-        io::ErrorKind::PermissionDenied => keys::CAPTURE_OUTPUT_ACCESS_DENIED,
-        io::ErrorKind::NotFound => keys::CAPTURE_OUTPUT_DIRECTORY_MISSING,
-        io::ErrorKind::NotADirectory => keys::CAPTURE_OUTPUT_NOT_A_DIRECTORY,
-        io::ErrorKind::StorageFull => keys::CAPTURE_OUTPUT_NO_SPACE,
-        io::ErrorKind::FileTooLarge => keys::CAPTURE_OUTPUT_FILE_TOO_LARGE,
+        io::ErrorKind::PermissionDenied => "capture_output_access_denied",
+        io::ErrorKind::NotFound => "capture_output_directory_missing",
+        io::ErrorKind::NotADirectory => "capture_output_not_a_directory",
+        io::ErrorKind::StorageFull => "capture_output_no_space",
+        io::ErrorKind::FileTooLarge => "capture_output_file_too_large",
         _ => fallback,
     }
 }
@@ -339,11 +338,12 @@ fn output_error_key(source: &io::Error, fallback: &'static str) -> &'static str 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "[{}] {}", self.code().as_str(), self.key())?;
-        if let Self::Tool(ToolError::Exit {
-            program, status, ..
-        }) = self
-        {
-            write!(f, " ({program}, {status})")?;
+        match self {
+            Self::Tool(ToolError::Start { program, .. }) => write!(f, " (timeout {program})")?,
+            Self::Tool(ToolError::Exit {
+                program, status, ..
+            }) => write!(f, " ({program}, {status})")?,
+            _ => {}
         }
         if let Some(source) = error::Error::source(self) {
             write!(f, ": {source}")?;

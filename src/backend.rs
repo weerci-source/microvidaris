@@ -416,23 +416,24 @@ pub fn capture(device: &Path, output: &Path, options: &CaptureOptions) -> Result
 }
 
 pub fn tool_versions() -> Vec<(&'static str, Result<String>)> {
-    [
-        ("v4l2-ctl", "--version"),
-        ("ffmpeg", "-version"),
-        ("timeout", "--version"),
-    ]
-    .into_iter()
-    .map(|(tool, version_flag)| {
-        let result = run(tool, &[version_flag.into()], 5, None).map(|r| {
+    let version = |tool, version_flag: &str| {
+        run(tool, &[version_flag.into()], 5, None).map(|r| {
             String::from_utf8_lossy(&r.stdout)
                 .lines()
                 .next()
                 .unwrap_or("")
                 .to_owned()
-        });
-        (tool, result)
-    })
-    .collect()
+        })
+    };
+    let timeout = version("timeout", "--version");
+    if timeout.is_err() {
+        return vec![("timeout", timeout)];
+    }
+    vec![
+        ("v4l2-ctl", version("v4l2-ctl", "--version")),
+        ("ffmpeg", version("ffmpeg", "-version")),
+        ("timeout", timeout),
+    ]
 }
 
 #[cfg(test)]
