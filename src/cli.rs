@@ -1,5 +1,6 @@
 use crate::{
     backend::{self, CaptureOptions},
+    error::{ToolError, UsageError},
     Error, Result,
 };
 use std::{ffi::OsString, path::PathBuf};
@@ -34,10 +35,6 @@ pub enum Action {
     },
 }
 
-fn usage(message: impl Into<String>) -> Error {
-    Error::Usage(message.into())
-}
-
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action> {
     let mut args = args.into_iter();
     let command = args.next().unwrap_or_else(|| "--help".into());
@@ -46,43 +43,48 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action> {
         Some("--version" | "-V") => Action::Version,
         Some("doctor") => Action::Doctor,
         Some("list") => Action::List,
-        Some("probe") => Action::Probe(PathBuf::from(
-            args.next().ok_or_else(|| usage("probe requires DEVICE"))?,
-        )),
+        Some("probe") => Action::Probe(PathBuf::from(args.next().ok_or(
+            UsageError::MissingArgument {
+                command: "probe",
+                argument: "DEVICE",
+            },
+        )?)),
         Some("capture") => {
             let device = args
                 .next()
-                .ok_or_else(|| usage("capture requires DEVICE"))?
+                .ok_or(UsageError::MissingArgument {
+                    command: "capture",
+                    argument: "DEVICE",
+                })?
                 .into();
             let output = args
                 .next()
-                .ok_or_else(|| usage("capture requires OUTPUT.png"))?
+                .ok_or(UsageError::MissingArgument {
+                    command: "capture",
+                    argument: "OUTPUT.png",
+                })?
                 .into();
             let mut options = CaptureOptions::default();
             while let Some(flag) = args.next() {
-                let value = args
-                    .next()
-                    .ok_or_else(|| usage(format!("missing value for {flag:?}")))?;
-                let value = value
-                    .to_str()
-                    .ok_or_else(|| usage("option value must be UTF-8"))?;
+                let Some(value) = args.next() else {
+                    return Err(UsageError::MissingOptionValue(flag).into());
+                };
+                let value = value.to_str().ok_or(UsageError::NonUtf8OptionValue)?;
                 match flag.to_str() {
                     Some("--size") if options.size.is_none() => {
-                        let (w, h) = value
-                            .split_once('x')
-                            .ok_or_else(|| usage("expected WIDTHxHEIGHT"))?;
+                        let (w, h) = value.split_once('x').ok_or(UsageError::InvalidSizeSyntax)?;
                         options.size = Some((
-                            w.parse().map_err(|_| usage("invalid width"))?,
-                            h.parse().map_err(|_| usage("invalid height"))?,
+                            w.parse().map_err(UsageError::InvalidWidth)?,
+                            h.parse().map_err(UsageError::InvalidHeight)?,
                         ));
                     }
                     Some("--fps") if options.fps.is_none() => {
-                        options.fps = Some(value.parse().map_err(|_| usage("invalid fps"))?);
+                        options.fps = Some(value.parse().map_err(UsageError::InvalidFps)?);
                     }
                     Some("--input-format") if options.input_format.is_none() => {
                         options.input_format = Some(value.to_owned());
                     }
-                    _ => return Err(usage(format!("unknown or repeated option {flag:?}"))),
+                    _ => return Err(UsageError::UnknownOrRepeatedOption(flag).into()),
                 }
             }
             options.validate()?;
@@ -92,10 +94,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action> {
                 options,
             });
         }
-        _ => return Err(usage(format!("unknown command {command:?}"))),
+        _ => return Err(UsageError::UnknownCommand(command).into()),
     };
     if let Some(extra) = args.next() {
-        return Err(usage(format!("unexpected argument {extra:?}")));
+        return Err(UsageError::UnexpectedArgument(extra).into());
     }
     Ok(action)
 }
@@ -111,14 +113,12 @@ pub fn execute(action: Action) -> Result<()> {
                     Ok(version) => println!("{name}: OK ({version})"),
                     Err(error) => {
                         failed = true;
-                        eprintln!("{name}: {error}");
+                        eprintln!("{error}");
                     }
                 }
             }
             if failed {
-                return Err(Error::Device(
-                    "install required tools: v4l-utils, ffmpeg, coreutils".into(),
-                ));
+                return Err(Error::Tool(ToolError::ChecksFailed));
             }
         }
         Action::List => {
@@ -226,5 +226,10 @@ mod tests {
         ])
         .is_err());
         assert!(p(&["capture", "/dev/video2", "a.png", "--fps"]).is_err());
+        let error = p(&["capture", "/dev/video2", "a.png", "--fps", "bad"]).unwrap_err();
+        assert_eq!(error.key(), "usage_invalid_fps");
+        assert!(std::error::Error::source(&error)
+            .unwrap()
+            .is::<std::num::ParseIntError>());
     }
 }

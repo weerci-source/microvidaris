@@ -1,13 +1,16 @@
 //! Linux adapter. Discovery uses sysfs and udev links; probe and capture use
 //! established userspace tools. No dependency on a fixed camera index.
-use crate::{Error, Result};
+use crate::{
+    error::{CaptureError, DeviceError, IoOperation, ToolError, ToolExitReason, UsageError},
+    Error, Result,
+};
 use std::{
     ffi::{OsStr, OsString},
-    fs::{self, OpenOptions},
+    fs::{self, File, OpenOptions},
     io::{self, Write},
-    os::unix::fs::FileTypeExt,
+    os::unix::fs::{FileTypeExt, MetadataExt},
     path::{Path, PathBuf},
-    process::{Command, Output, Stdio},
+    process::{Command, ExitStatus, Output, Stdio},
 };
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -38,16 +41,18 @@ fn device_links(directory: &Path) -> Result<Vec<(PathBuf, PathBuf)>> {
     let entries = match fs::read_dir(directory) {
         Ok(entries) => entries,
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
-        Err(e) => return Err(Error::io(format!("read {}", directory.display()), e)),
+        Err(e) => return Err(Error::io(IoOperation::ReadDirectory, directory, e)),
     };
     let mut links = Vec::new();
     for entry in entries {
-        let path = entry.map_err(|e| Error::io("read device link", e))?.path();
+        let path = entry
+            .map_err(|e| Error::io(IoOperation::ReadEntry, directory, e))?
+            .path();
         // Ignore an unplugged device whose symlink disappeared during enumeration.
         match fs::canonicalize(&path) {
             Ok(node) => links.push((path, node)),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            Err(e) => return Err(Error::io(format!("resolve {}", path.display()), e)),
+            Err(e) => return Err(Error::io(IoOperation::ResolvePath, &path, e)),
         }
     }
     links.sort();
@@ -62,10 +67,10 @@ fn discover_in(dev_root: &Path, sys_root: &Path) -> Result<Vec<VideoDevice>> {
     let ids = device_links(&dev_root.join("v4l/by-id"))?;
     let paths = device_links(&dev_root.join("v4l/by-path"))?;
     let entries =
-        fs::read_dir(dev_root).map_err(|e| Error::io(format!("read {}", dev_root.display()), e))?;
+        fs::read_dir(dev_root).map_err(|e| Error::io(IoOperation::ReadDirectory, dev_root, e))?;
     let mut devices = Vec::new();
     for entry in entries {
-        let entry = entry.map_err(|e| Error::io("read device directory", e))?;
+        let entry = entry.map_err(|e| Error::io(IoOperation::ReadEntry, dev_root, e))?;
         let filename = entry.file_name();
         if !is_video_name(&filename) {
             continue;
@@ -74,7 +79,7 @@ fn discover_in(dev_root: &Path, sys_root: &Path) -> Result<Vec<VideoDevice>> {
         let kind = match entry.file_type() {
             Ok(kind) => kind,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(Error::io(format!("inspect {}", node.display()), e)),
+            Err(e) => return Err(Error::io(IoOperation::InspectPath, &node, e)),
         };
         if !kind.is_char_device() {
             continue;
@@ -82,7 +87,7 @@ fn discover_in(dev_root: &Path, sys_root: &Path) -> Result<Vec<VideoDevice>> {
         let canonical = match fs::canonicalize(&node) {
             Ok(path) => path,
             Err(e) if e.kind() == io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(Error::io(format!("resolve {}", node.display()), e)),
+            Err(e) => return Err(Error::io(IoOperation::ResolvePath, &node, e)),
         };
         let name = fs::read_to_string(sys_root.join(&filename).join("name"))
             .map(|s| s.trim().to_owned())
@@ -114,33 +119,72 @@ fn discover_in(dev_root: &Path, sys_root: &Path) -> Result<Vec<VideoDevice>> {
 
 /// Resolve a V4L2 device without accepting files, URLs, or arbitrary inputs.
 pub fn validate_device(path: &Path) -> Result<()> {
+    let error = |reason| Error::Device {
+        path: path.to_owned(),
+        reason,
+    };
     if !path.is_absolute() {
-        return Err(Error::Device(
-            "use an absolute /dev/videoN or /dev/v4l/... path".into(),
-        ));
+        return Err(error(DeviceError::RelativePath));
     }
-    let canonical = fs::canonicalize(path)
-        .map_err(|e| Error::io(format!("resolve device {}", path.display()), e))?;
+    let canonical = fs::canonicalize(path).map_err(|e| error(DeviceError::Resolve(e)))?;
     if canonical.parent() != Some(Path::new("/dev"))
         || !canonical.file_name().is_some_and(is_video_name)
     {
-        return Err(Error::Device(format!(
-            "{} is not a V4L2 video node",
-            path.display()
-        )));
+        return Err(error(DeviceError::NotVideoNode));
     }
-    let metadata = fs::metadata(&canonical)
-        .map_err(|e| Error::io(format!("inspect {}", canonical.display()), e))?;
+    let metadata = fs::metadata(&canonical).map_err(|e| error(DeviceError::Inspect(e)))?;
     if !metadata.file_type().is_char_device() {
-        return Err(Error::Device(format!(
-            "{} is not a character device",
-            canonical.display()
-        )));
+        return Err(error(DeviceError::NotCharacterDevice));
     }
     Ok(())
 }
 
-fn run(program: &'static str, args: &[OsString], seconds: u32) -> Result<Output> {
+fn tool_exit_reason(status: ExitStatus, diagnostic: &str, device: Option<&Path>) -> ToolExitReason {
+    match status.code() {
+        Some(124) => return ToolExitReason::Timeout,
+        None | Some(137) => return ToolExitReason::Terminated,
+        Some(126 | 127) if diagnostic.starts_with("timeout:") => {
+            return ToolExitReason::Unavailable
+        }
+        _ => {}
+    }
+    let Some(device) = device else {
+        return ToolExitReason::Failed;
+    };
+
+    // The adapter runs tools in the C locale. Match specific diagnostics and
+    // leave unfamiliar ones as generic tool failures.
+    for line in diagnostic.lines().map(str::trim_end) {
+        if line.ends_with(": Device or resource busy") {
+            return ToolExitReason::Busy;
+        }
+        if line.ends_with(": Permission denied") {
+            return ToolExitReason::AccessDenied;
+        }
+        if line.ends_with(": No such device") || line.ends_with(": No such device or address") {
+            return ToolExitReason::Disconnected;
+        }
+        if line.contains("Cannot find a proper format for codec")
+            || line.contains("Unknown V4L2 pixel format equivalent")
+            || line.contains("No such input format:")
+            || line.contains("No such pixel format:")
+        {
+            return ToolExitReason::UnsupportedMode;
+        }
+    }
+    match fs::metadata(device) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => ToolExitReason::Disconnected,
+        Err(e) if e.kind() == io::ErrorKind::PermissionDenied => ToolExitReason::AccessDenied,
+        _ => ToolExitReason::Failed,
+    }
+}
+
+fn run(
+    program: &'static str,
+    args: &[OsString],
+    seconds: u32,
+    device: Option<&Path>,
+) -> Result<Output> {
     let result = Command::new("timeout")
         .arg("--kill-after=2s")
         .arg(format!("{seconds}s"))
@@ -149,13 +193,16 @@ fn run(program: &'static str, args: &[OsString], seconds: u32) -> Result<Output>
         .env("LC_ALL", "C")
         .stdin(Stdio::null())
         .output()
-        .map_err(|e| Error::io(format!("start {program} via GNU timeout (coreutils)"), e))?;
+        .map_err(|source| Error::Tool(ToolError::Start { program, source }))?;
     if !result.status.success() {
-        return Err(Error::Tool {
+        let diagnostic = String::from_utf8_lossy(&result.stderr).trim().to_owned();
+        let reason = tool_exit_reason(result.status, &diagnostic, device);
+        return Err(Error::Tool(ToolError::Exit {
             program,
-            code: result.status.code(),
-            diagnostic: String::from_utf8_lossy(&result.stderr).trim().to_owned(),
-        });
+            status: result.status,
+            reason,
+            diagnostic,
+        }));
     }
     Ok(result)
 }
@@ -171,7 +218,7 @@ pub fn probe(device: &Path) -> Result<ProbeReport> {
     validate_device(device)?;
     let query = |flag: &str| -> Result<String> {
         let args = ["-d".into(), device.as_os_str().to_owned(), flag.into()];
-        let result = run("v4l2-ctl", &args, 10)?;
+        let result = run("v4l2-ctl", &args, 10, Some(device))?;
         Ok(String::from_utf8_lossy(&result.stdout).into_owned())
     };
     Ok(ProbeReport {
@@ -195,19 +242,17 @@ impl CaptureOptions {
             .size
             .is_some_and(|(w, h)| !(1..=8192).contains(&w) || !(1..=8192).contains(&h))
         {
-            return Err(Error::Usage(
-                "size must be WIDTHxHEIGHT, each in 1..8192".into(),
-            ));
+            return Err(UsageError::SizeOutOfRange.into());
         }
         if self.fps.is_some_and(|fps| !(1..=240).contains(&fps)) {
-            return Err(Error::Usage("fps must be in 1..240".into()));
+            return Err(UsageError::FpsOutOfRange.into());
         }
         if self.input_format.as_ref().is_some_and(|f| {
             f.is_empty()
                 || f.len() > 32
                 || !f.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_')
         }) {
-            return Err(Error::Usage("invalid FFmpeg input pixel format".into()));
+            return Err(UsageError::InvalidInputFormat.into());
         }
         Ok(())
     }
@@ -271,12 +316,12 @@ fn png_info(data: &[u8]) -> Result<CaptureInfo> {
         || &data[8..12] != b"\0\0\0\r"
         || &data[12..16] != b"IHDR"
     {
-        return Err(Error::Capture("FFmpeg did not return a PNG header".into()));
+        return Err(Error::Capture(CaptureError::MissingPngHeader));
     }
     let width = u32::from_be_bytes([data[16], data[17], data[18], data[19]]);
     let height = u32::from_be_bytes([data[20], data[21], data[22], data[23]]);
     if width == 0 || height == 0 {
-        return Err(Error::Capture("invalid PNG dimensions".into()));
+        return Err(Error::Capture(CaptureError::InvalidPngDimensions));
     }
     Ok(CaptureInfo {
         width,
@@ -291,16 +336,34 @@ fn check_output_path(output: &Path) -> Result<()> {
         .and_then(OsStr::to_str)
         .is_some_and(|ext| ext.eq_ignore_ascii_case("png"))
     {
-        return Err(Error::Usage("the output path must end in .png".into()));
+        return Err(UsageError::InvalidOutputExtension.into());
     }
     match fs::symlink_metadata(output) {
-        Ok(_) => Err(Error::Capture(format!(
-            "output already exists: {}",
-            output.display()
-        ))),
+        Ok(_) => Err(Error::Capture(CaptureError::OutputExists {
+            path: output.to_owned(),
+            source: None,
+        })),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(Error::io(format!("inspect {}", output.display()), e)),
+        Err(source) => Err(Error::Capture(CaptureError::InspectOutput {
+            path: output.to_owned(),
+            source,
+        })),
     }
+}
+
+fn remove_partial_output(output: &Path, file: &File) -> io::Result<()> {
+    let expected = file.metadata()?;
+    let actual = match fs::symlink_metadata(output) {
+        Ok(metadata) => metadata,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    if (expected.dev(), expected.ino()) != (actual.dev(), actual.ino()) {
+        return Err(io::Error::other(
+            "the output path now refers to a different file",
+        ));
+    }
+    fs::remove_file(output)
 }
 
 fn save_new(output: &Path, data: &[u8]) -> Result<()> {
@@ -309,12 +372,24 @@ fn save_new(output: &Path, data: &[u8]) -> Result<()> {
         .write(true)
         .create_new(true)
         .open(output)
-        .map_err(|e| Error::io(format!("create {}", output.display()), e))?;
-    if let Err(e) = file.write_all(data).and_then(|_| file.sync_all()) {
-        drop(file);
-        // Best-effort cleanup of an incomplete output.
-        let _ = fs::remove_file(output);
-        return Err(Error::io(format!("write {}", output.display()), e));
+        .map_err(|source| {
+            let path = output.to_owned();
+            Error::Capture(if source.kind() == io::ErrorKind::AlreadyExists {
+                CaptureError::OutputExists {
+                    path,
+                    source: Some(source),
+                }
+            } else {
+                CaptureError::CreateOutput { path, source }
+            })
+        })?;
+    if let Err(source) = file.write_all(data).and_then(|_| file.sync_all()) {
+        let cleanup_error = remove_partial_output(output, &file).err();
+        return Err(Error::Capture(CaptureError::WriteOutput {
+            path: output.to_owned(),
+            source,
+            cleanup_error,
+        }));
     }
     Ok(())
 }
@@ -323,7 +398,12 @@ pub fn capture(device: &Path, output: &Path, options: &CaptureOptions) -> Result
     options.validate()?;
     check_output_path(output)?;
     validate_device(device)?;
-    let response = run("ffmpeg", &capture_arguments(device, options), 20)?;
+    let response = run(
+        "ffmpeg",
+        &capture_arguments(device, options),
+        20,
+        Some(device),
+    )?;
     let info = png_info(&response.stdout)?;
     save_new(output, &response.stdout)?;
     Ok(info)
@@ -337,7 +417,7 @@ pub fn tool_versions() -> Vec<(&'static str, Result<String>)> {
     ]
     .into_iter()
     .map(|(tool, version_flag)| {
-        let result = run(tool, &[version_flag.into()], 5).map(|r| {
+        let result = run(tool, &[version_flag.into()], 5, None).map(|r| {
             String::from_utf8_lossy(&r.stdout)
                 .lines()
                 .next()
@@ -352,6 +432,59 @@ pub fn tool_versions() -> Vec<(&'static str, Result<String>)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::os::unix::process::ExitStatusExt;
+
+    #[test]
+    fn classifies_known_device_tool_failures() {
+        let cases = [
+            (
+                "Error opening input: Device or resource busy",
+                ToolExitReason::Busy,
+            ),
+            (
+                "ioctl(VIDIOC_DQBUF): No such device",
+                ToolExitReason::Disconnected,
+            ),
+            (
+                "Cannot open video device /dev/example: Permission denied",
+                ToolExitReason::AccessDenied,
+            ),
+            (
+                "Cannot find a proper format for codec 'example'",
+                ToolExitReason::UnsupportedMode,
+            ),
+            (
+                "No such input format: example.",
+                ToolExitReason::UnsupportedMode,
+            ),
+            ("unrecognized diagnostic", ToolExitReason::Failed),
+        ];
+        let status = ExitStatus::from_raw(1 << 8);
+        for (diagnostic, expected) in cases {
+            assert_eq!(
+                tool_exit_reason(status, diagnostic, Some(Path::new("/dev/null"))),
+                expected
+            );
+        }
+        assert_eq!(
+            tool_exit_reason(status, cases[0].0, None),
+            ToolExitReason::Failed
+        );
+    }
+
+    #[test]
+    fn distinguishes_timeout_from_termination() {
+        let timed_out = ExitStatus::from_raw(124 << 8);
+        let terminated = ExitStatus::from_raw(9);
+        assert_eq!(
+            tool_exit_reason(timed_out, "", None),
+            ToolExitReason::Timeout
+        );
+        assert_eq!(
+            tool_exit_reason(terminated, "", None),
+            ToolExitReason::Terminated
+        );
+    }
 
     #[test]
     fn video_node_names_are_strict() {
@@ -415,8 +548,14 @@ mod tests {
 
     #[test]
     fn rejects_non_device_paths() {
-        assert!(validate_device(Path::new("/dev/null")).is_err());
-        assert!(validate_device(Path::new("video2")).is_err());
+        assert_eq!(
+            validate_device(Path::new("/dev/null")).unwrap_err().key(),
+            "device_not_video_node"
+        );
+        assert_eq!(
+            validate_device(Path::new("video2")).unwrap_err().key(),
+            "device_relative_path"
+        );
     }
 
     #[test]

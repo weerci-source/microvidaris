@@ -22,12 +22,16 @@ fn version_is_reported() {
 fn invalid_command_returns_usage_error() {
     let result = cli().arg("wrong-command").output().unwrap();
     assert_eq!(result.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(stderr.contains("invalid arguments: unknown command"));
+    assert!(stderr.contains("Use --help for usage."));
 }
 
 #[test]
 fn rejects_non_camera() {
     let result = cli().args(["probe", "/dev/null"]).output().unwrap();
     assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("is not a V4L2 video node"));
 }
 
 #[test]
@@ -45,5 +49,6 @@ fn will_not_overwrite_existing_output() {
     let contents = std::fs::read(&path).unwrap();
     std::fs::remove_dir_all(&dir).unwrap();
     assert_eq!(result.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&result.stderr).contains("output already exists"));
     assert_eq!(contents, b"preserve");
 }
