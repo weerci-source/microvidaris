@@ -1,0 +1,13 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "Microvidaris CLI: list",
+      "type": "lldb",
+      "request": "launch",
+      "cargo": { "args": ["build", "--locked", "--bin", "microvidaris-cli"], "filter": { "name": "microvidaris-cli", "kind": "bin" } },
+      "args": ["list"],
+      "cwd": "${workspaceFolder}"
+    }
+  ]
+}

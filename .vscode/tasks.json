@@ -1,0 +1,10 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    { "label": "Rust: check", "type": "process", "command": "cargo", "args": ["check", "--all-targets", "--locked"], "problemMatcher": ["$rustc"], "group": "build" },
+    { "label": "Rust: test", "type": "process", "command": "cargo", "args": ["test", "--locked"], "problemMatcher": ["$rustc"], "group": { "kind": "test", "isDefault": true } },
+    { "label": "Rust: clippy", "type": "process", "command": "cargo", "args": ["clippy", "--all-targets", "--locked", "--", "-D", "warnings"], "problemMatcher": ["$rustc"] },
+    { "label": "Microvidaris: doctor", "type": "process", "command": "cargo", "args": ["run", "--locked", "--bin", "microvidaris-cli", "--", "doctor"], "problemMatcher": ["$rustc"] },
+    { "label": "Microvidaris: list", "type": "process", "command": "cargo", "args": ["run", "--locked", "--bin", "microvidaris-cli", "--", "list"], "problemMatcher": ["$rustc"] }
+  ]
+}

@@ -1,0 +1,17 @@
+[package]
+name = "microvidaris"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+description = "Diagnostic CLI for digital microscopy on Linux"
+publish = false
+
+[lib]
+name = "microvidaris"
+path = "src/lib.rs"
+
+[[bin]]
+name = "microvidaris-cli"
+path = "src/main.rs"
+
+[dependencies]

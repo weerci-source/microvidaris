@@ -1,0 +1,7 @@
+{
+  "rust-analyzer.cargo.allTargets": true,
+  "rust-analyzer.checkOnSave": true,
+  "rust-analyzer.lens.run.enable": true,
+  "rust-analyzer.lens.debug.enable": true,
+  "files.watcherExclude": { "**/target/**": true, "**/captures/**": true }
+}
