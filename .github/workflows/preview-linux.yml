@@ -5,19 +5,20 @@ on:
     inputs:
       expected_commit:
         description: Commit expected by the caller
-        required: false
+        required: true
         type: string
   push:
     branches:
       - develop
-      - 'build-preview-*'
+    paths:
+      - .github/workflows/preview-linux.yml
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || (github.event.created && startsWith(github.ref_name, 'build-preview-'))
+    if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -26,7 +27,6 @@ jobs:
       CARGO_PROFILE_RELEASE_STRIP: symbols
     steps:
       - name: Check the requested commit
-        if: inputs.expected_commit != ''
         env:
           EXPECTED_COMMIT: ${{ inputs.expected_commit }}
         run: test "$EXPECTED_COMMIT" = "$GITHUB_SHA"

@@ -1,7 +1,9 @@
 use std::process::Command;
 
 fn cli() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_microvidaris-cli"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_microvidaris-cli"));
+    command.env("LC_ALL", "C");
+    command
 }
 
 #[test]
@@ -25,6 +27,29 @@ fn invalid_command_returns_usage_error() {
     let stderr = String::from_utf8_lossy(&result.stderr);
     assert!(stderr.contains("invalid arguments: unknown command"));
     assert!(stderr.contains("Use --help for usage."));
+}
+
+#[test]
+fn localizes_cli_errors_using_the_effective_message_locale() {
+    let russian = cli()
+        .env_remove("LC_ALL")
+        .env("LC_MESSAGES", "ru_RU.UTF-8")
+        .env("LANG", "en_US.UTF-8")
+        .arg("probe")
+        .output()
+        .unwrap();
+    assert_eq!(russian.status.code(), Some(2));
+    let stderr = String::from_utf8_lossy(&russian.stderr);
+    assert!(stderr.contains("Ошибка: неверные аргументы: укажите DEVICE для команды probe"));
+    assert!(stderr.contains("Для справки используйте --help."));
+
+    let english = cli()
+        .env("LC_MESSAGES", "ru_RU.UTF-8")
+        .arg("probe")
+        .output()
+        .unwrap();
+    assert_eq!(english.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&english.stderr).contains("probe requires DEVICE"));
 }
 
 #[test]

@@ -56,6 +56,11 @@ cargo run --locked --bin microvidaris-cli -- list
 прибор может иметь несколько видеоустройств, например отдельный интерфейс
 метаданных. Выбираем интерфейс видеозахвата после проверки `probe`.
 
+Сообщения об ошибках доступны на русском и английском. Язык берётся из
+`LC_ALL`, `LC_MESSAGES` или `LANG` в этом порядке. Например, команда без
+обязательного аргумента выведет сообщение на русском при
+`LC_ALL=ru_RU.UTF-8 cargo run --locked --bin microvidaris-cli -- probe`.
+
 ### Микроскоп SKATA test unit
 
 Это конкретный экземпляр пользователя, а не идентификатор всех моделей SKATA:
@@ -137,17 +142,17 @@ cargo clippy --all-targets --locked -- -D warnings
 
 Открой `Tasks: Run Task` и выбери **Microvidaris: собрать Linux release на
 GitHub**, либо запусти `bash scripts/github-preview.sh` из корня проекта.
-Задача берёт коммит из чистой рабочей копии `develop` и использует обычную
-аутентификацию Git для `origin`. Она отправляет этот коммит в `develop` и в
-отдельную ветку `build-preview-*`, которая запускает workflow. Ссылка на
-запуски по этой ветке появляется в терминале.
+Задача берёт коммит из чистой рабочей копии `develop` и отправляет его в
+`origin/develop`. Затем она запрашивает ручной запуск зарегистрированного
+workflow и выводит прямую ссылку на сборку. Для API нужны `curl`, `jq` и
+учётные данные GitHub через Git credential helper или `GH_TOKEN`.
 
 GitHub Actions проверяет форматирование, сборку, тесты и Clippy. В разделе
 **Artifacts** успешного запуска лежит архив `microvidaris-cli-linux-x86_64.tar.gz`
 с оптимизированным бинарником. Thin LTO и удаление отладочных символов
 настроены в workflow. Срок хранения артефакта составляет 30 дней. Запуск
-сборки связан с созданием специальной ветки, а GitHub Releases предназначен
-для будущих выпусков продукта. [События GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)
+сборки требует явного вызова задачи, а GitHub Releases предназначен для
+будущих выпусков продукта. [Ручной запуск workflow](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/manually-run-a-workflow)
 
 Для запуска распакованного CLI нужны системные утилиты из раздела требований.
 Быстрая проверка бинарника выполняется командами `./microvidaris-cli --version`

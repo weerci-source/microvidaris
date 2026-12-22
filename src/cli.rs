@@ -1,6 +1,8 @@
 use crate::{
     backend::{self, CaptureOptions},
-    error::{ToolError, UsageError},
+    error::{ErrorCode, ToolError, UsageError},
+    keys,
+    locale::Locale,
     Error, Result,
 };
 use std::{ffi::OsString, path::PathBuf};
@@ -103,6 +105,10 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action> {
 }
 
 pub fn execute(action: Action) -> Result<()> {
+    execute_localized(action, Locale::from_env())
+}
+
+pub fn execute_localized(action: Action, locale: Locale) -> Result<()> {
     match action {
         Action::Help => print!("{HELP}"),
         Action::Version => println!("microvidaris-cli {}", env!("CARGO_PKG_VERSION")),
@@ -113,7 +119,7 @@ pub fn execute(action: Action) -> Result<()> {
                     Ok(version) => println!("{name}: OK ({version})"),
                     Err(error) => {
                         failed = true;
-                        eprintln!("{error}");
+                        eprintln!("{}", error_message(&error, locale));
                     }
                 }
             }
@@ -158,14 +164,36 @@ pub fn execute(action: Action) -> Result<()> {
                 info.height,
                 info.bytes
             );
-            if let Some(size) = options.size {
-                if size != (info.width, info.height) {
-                    eprintln!("Warning: driver returned a different size from the requested mode.");
-                }
+            if let Some((width, height)) = options
+                .size
+                .filter(|size| *size != (info.width, info.height))
+            {
+                let message = locale.translate(
+                    keys::CAPTURE_SIZE_ADJUSTED,
+                    &[
+                        format!("{width}x{height}"),
+                        format!("{}x{}", info.width, info.height),
+                    ],
+                );
+                eprintln!("{}", locale.translate(keys::CLI_WARNING, &[message]));
             }
         }
     }
     Ok(())
+}
+
+pub fn error_message(error: &Error, locale: Locale) -> String {
+    let details = error.details();
+    let mut message = locale.translate_error(&details);
+    if details.code == ErrorCode::Usage {
+        message = locale.translate(keys::CLI_INVALID_ARGUMENTS, &[message]);
+    }
+    let mut message = locale.translate(keys::CLI_ERROR, &[message]);
+    if error.cleanup_error().is_some() {
+        message.push_str(". ");
+        message.push_str(&locale.translate(keys::CAPTURE_CLEANUP_FAILED, &[]));
+    }
+    message
 }
 
 #[cfg(test)]

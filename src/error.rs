@@ -1,3 +1,4 @@
+use crate::keys;
 use std::{
     error,
     ffi::OsString,
@@ -113,6 +114,18 @@ pub enum CaptureError {
     },
 }
 
+impl CaptureError {
+    fn output_path(&self) -> Option<&Path> {
+        match self {
+            Self::MissingPngHeader | Self::InvalidPngDimensions => None,
+            Self::OutputExists { path, .. }
+            | Self::InspectOutput { path, .. }
+            | Self::CreateOutput { path, .. }
+            | Self::WriteOutput { path, .. } => Some(path),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ErrorCode {
     Usage,
@@ -134,12 +147,31 @@ impl ErrorCode {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ErrorSeverity {
+    Info,
+    Warning,
+    Error,
+    Critical,
+}
+
+impl ErrorSeverity {
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Info => "info",
+            Self::Warning => "warning",
+            Self::Error => "error",
+            Self::Critical => "critical",
+        }
+    }
+}
+
 /// Boundary data for presentation. Diagnostic sources, stderr and paths stay in Rust.
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ErrorDetails {
     pub code: ErrorCode,
     pub key: &'static str,
-    pub severity: &'static str,
+    pub severity: ErrorSeverity,
     pub args: Vec<String>,
 }
 
@@ -188,60 +220,66 @@ impl Error {
     pub fn key(&self) -> &'static str {
         match self {
             Self::Usage(reason) => match reason {
-                UsageError::UnknownCommand(_) => "usage_unknown_command",
-                UsageError::UnexpectedArgument(_) => "usage_unexpected_argument",
-                UsageError::MissingArgument { .. } => "usage_missing_argument",
-                UsageError::MissingOptionValue(_) => "usage_missing_option_value",
+                UsageError::UnknownCommand(_) => keys::USAGE_UNKNOWN_COMMAND,
+                UsageError::UnexpectedArgument(_) => keys::USAGE_UNEXPECTED_ARGUMENT,
+                UsageError::MissingArgument { .. } => keys::USAGE_MISSING_ARGUMENT,
+                UsageError::MissingOptionValue(_) => keys::USAGE_MISSING_OPTION_VALUE,
                 UsageError::NonUtf8OptionValue => "usage_non_utf8_option_value",
-                UsageError::UnknownOrRepeatedOption(_) => "usage_unknown_or_repeated_option",
-                UsageError::InvalidSizeSyntax => "usage_invalid_size_syntax",
-                UsageError::InvalidWidth(_) => "usage_invalid_width",
-                UsageError::InvalidHeight(_) => "usage_invalid_height",
-                UsageError::InvalidFps(_) => "usage_invalid_fps",
-                UsageError::SizeOutOfRange => "usage_size_out_of_range",
-                UsageError::FpsOutOfRange => "usage_fps_out_of_range",
-                UsageError::InvalidInputFormat => "usage_invalid_input_format",
-                UsageError::InvalidOutputExtension => "usage_invalid_output_extension",
+                UsageError::UnknownOrRepeatedOption(_) => keys::USAGE_UNKNOWN_OR_REPEATED_OPTION,
+                UsageError::InvalidSizeSyntax => keys::USAGE_INVALID_SIZE_SYNTAX,
+                UsageError::InvalidWidth(_) => keys::USAGE_INVALID_WIDTH,
+                UsageError::InvalidHeight(_) => keys::USAGE_INVALID_HEIGHT,
+                UsageError::InvalidFps(_) => keys::USAGE_INVALID_FPS,
+                UsageError::SizeOutOfRange => keys::USAGE_SIZE_OUT_OF_RANGE,
+                UsageError::FpsOutOfRange => keys::USAGE_FPS_OUT_OF_RANGE,
+                UsageError::InvalidInputFormat => keys::USAGE_INVALID_INPUT_FORMAT,
+                UsageError::InvalidOutputExtension => keys::USAGE_INVALID_OUTPUT_EXTENSION,
             },
             Self::Device { reason, .. } => match reason {
-                DeviceError::RelativePath => "device_relative_path",
-                DeviceError::NotVideoNode => "device_not_video_node",
-                DeviceError::NotCharacterDevice => "device_not_character_device",
+                DeviceError::RelativePath => keys::DEVICE_RELATIVE_PATH,
+                DeviceError::NotVideoNode => keys::DEVICE_NOT_VIDEO_NODE,
+                DeviceError::NotCharacterDevice => keys::DEVICE_NOT_CHARACTER_DEVICE,
                 DeviceError::Resolve(source) | DeviceError::Inspect(source) => {
                     match source.kind() {
-                        io::ErrorKind::NotFound => "device_not_found",
-                        io::ErrorKind::PermissionDenied => "device_access_denied",
-                        _ => "device_inspection_failed",
+                        io::ErrorKind::NotFound => keys::DEVICE_NOT_FOUND,
+                        io::ErrorKind::PermissionDenied => keys::DEVICE_ACCESS_DENIED,
+                        _ => keys::DEVICE_INSPECTION_FAILED,
                     }
                 }
             },
             Self::Io { operation, .. } => match operation {
-                IoOperation::ReadDirectory => "io_read_directory_failed",
-                IoOperation::ReadEntry => "io_read_entry_failed",
-                IoOperation::ResolvePath => "io_resolve_path_failed",
-                IoOperation::InspectPath => "io_inspect_path_failed",
+                IoOperation::ReadDirectory => keys::IO_READ_DIRECTORY_FAILED,
+                IoOperation::ReadEntry => keys::IO_READ_ENTRY_FAILED,
+                IoOperation::ResolvePath => keys::IO_RESOLVE_PATH_FAILED,
+                IoOperation::InspectPath => keys::IO_INSPECT_PATH_FAILED,
             },
             Self::Tool(reason) => match reason {
-                ToolError::ChecksFailed => "tool_checks_failed",
-                ToolError::Start { .. } => "tool_start_failed",
+                ToolError::ChecksFailed => keys::TOOL_CHECKS_FAILED,
+                ToolError::Start { .. } => keys::TOOL_START_FAILED,
                 ToolError::Exit { reason, .. } => match reason {
-                    ToolExitReason::Timeout => "tool_timeout",
-                    ToolExitReason::Terminated => "tool_terminated",
-                    ToolExitReason::Unavailable => "tool_unavailable",
-                    ToolExitReason::Busy => "device_busy",
-                    ToolExitReason::Disconnected => "device_disconnected",
-                    ToolExitReason::AccessDenied => "device_access_denied",
-                    ToolExitReason::UnsupportedMode => "capture_unsupported_mode",
-                    ToolExitReason::Failed => "tool_failed",
+                    ToolExitReason::Timeout => keys::TOOL_TIMEOUT,
+                    ToolExitReason::Terminated => keys::TOOL_TERMINATED,
+                    ToolExitReason::Unavailable => keys::TOOL_UNAVAILABLE,
+                    ToolExitReason::Busy => keys::DEVICE_BUSY,
+                    ToolExitReason::Disconnected => keys::DEVICE_DISCONNECTED,
+                    ToolExitReason::AccessDenied => keys::DEVICE_ACCESS_DENIED,
+                    ToolExitReason::UnsupportedMode => keys::CAPTURE_UNSUPPORTED_MODE,
+                    ToolExitReason::Failed => keys::TOOL_FAILED,
                 },
             },
             Self::Capture(reason) => match reason {
-                CaptureError::MissingPngHeader => "capture_missing_png_header",
-                CaptureError::InvalidPngDimensions => "capture_invalid_png_dimensions",
-                CaptureError::OutputExists { .. } => "capture_output_exists",
-                CaptureError::InspectOutput { .. } => "capture_inspect_output_failed",
-                CaptureError::CreateOutput { .. } => "capture_create_output_failed",
-                CaptureError::WriteOutput { .. } => "capture_write_output_failed",
+                CaptureError::MissingPngHeader => keys::CAPTURE_MISSING_PNG_HEADER,
+                CaptureError::InvalidPngDimensions => keys::CAPTURE_INVALID_PNG_DIMENSIONS,
+                CaptureError::OutputExists { .. } => keys::CAPTURE_OUTPUT_EXISTS,
+                CaptureError::InspectOutput { source, .. } => {
+                    output_error_key(source, keys::CAPTURE_INSPECT_OUTPUT_FAILED)
+                }
+                CaptureError::CreateOutput { source, .. } => {
+                    output_error_key(source, keys::CAPTURE_CREATE_OUTPUT_FAILED)
+                }
+                CaptureError::WriteOutput { source, .. } => {
+                    output_error_key(source, keys::CAPTURE_WRITE_OUTPUT_FAILED)
+                }
             },
         }
     }
@@ -251,152 +289,67 @@ impl Error {
             Self::Usage(UsageError::MissingArgument { command, argument }) => {
                 vec![(*command).into(), (*argument).into()]
             }
-            Self::Capture(CaptureError::OutputExists { path, .. }) => {
-                vec![path
-                    .file_name()
-                    .unwrap_or_default()
-                    .to_string_lossy()
-                    .into_owned()]
+            Self::Capture(reason) => reason
+                .output_path()
+                .into_iter()
+                .map(|path| {
+                    path.file_name()
+                        .unwrap_or_default()
+                        .to_string_lossy()
+                        .into_owned()
+                })
+                .collect(),
+            Self::Tool(ToolError::Start { program, .. }) => vec![(*program).into()],
+            Self::Tool(ToolError::Exit { program, .. }) if self.code() == ErrorCode::Tool => {
+                vec![(*program).into()]
             }
             _ => Vec::new(),
         };
         ErrorDetails {
             code: self.code(),
             key: self.key(),
-            severity: "error",
+            severity: ErrorSeverity::Error,
             args,
         }
     }
-}
 
-impl fmt::Display for UsageError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+    pub fn cleanup_error(&self) -> Option<&io::Error> {
         match self {
-            Self::UnknownCommand(command) => write!(f, "unknown command {command:?}"),
-            Self::UnexpectedArgument(arg) => write!(f, "unexpected argument {arg:?}"),
-            Self::MissingArgument { command, argument } => {
-                write!(f, "{command} requires {argument}")
+            Self::Capture(CaptureError::WriteOutput { cleanup_error, .. }) => {
+                cleanup_error.as_ref()
             }
-            Self::MissingOptionValue(flag) => write!(f, "missing value for {flag:?}"),
-            Self::NonUtf8OptionValue => f.write_str("option value must be UTF-8"),
-            Self::UnknownOrRepeatedOption(flag) => write!(f, "unknown or repeated option {flag:?}"),
-            Self::InvalidSizeSyntax => f.write_str("expected WIDTHxHEIGHT"),
-            Self::InvalidWidth(_) => f.write_str("invalid width"),
-            Self::InvalidHeight(_) => f.write_str("invalid height"),
-            Self::InvalidFps(_) => f.write_str("invalid fps"),
-            Self::SizeOutOfRange => f.write_str("size must be WIDTHxHEIGHT, each in 1..8192"),
-            Self::FpsOutOfRange => f.write_str("fps must be in 1..240"),
-            Self::InvalidInputFormat => f.write_str("invalid FFmpeg input pixel format"),
-            Self::InvalidOutputExtension => f.write_str("the output path must end in .png"),
+            _ => None,
         }
     }
 }
 
-impl fmt::Display for ToolError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::ChecksFailed => {
-                f.write_str("required tool checks failed (v4l-utils, ffmpeg, coreutils)")
-            }
-            Self::Start { program, source } => {
-                write!(f, "start {program} via GNU timeout (coreutils): {source}")
-            }
-            Self::Exit {
-                program,
-                status,
-                reason,
-                ..
-            } => {
-                let message = match reason {
-                    ToolExitReason::Timeout => "timed out",
-                    ToolExitReason::Terminated => "was terminated",
-                    ToolExitReason::Unavailable => "could not start the required tool",
-                    ToolExitReason::Busy => {
-                        "device is busy. Close other applications using it and retry"
-                    }
-                    ToolExitReason::Disconnected => {
-                        "selected device is no longer available. Reconnect it and select it again"
-                    }
-                    ToolExitReason::AccessDenied => {
-                        "permission denied when using the selected device"
-                    }
-                    ToolExitReason::UnsupportedMode => {
-                        "capture mode is unsupported. Run probe to check available modes"
-                    }
-                    ToolExitReason::Failed => "command failed",
-                };
-                write!(f, "{program}: {message} ({status})")
-            }
-        }
+fn output_error_key(source: &io::Error, fallback: &'static str) -> &'static str {
+    match source.kind() {
+        io::ErrorKind::PermissionDenied => keys::CAPTURE_OUTPUT_ACCESS_DENIED,
+        io::ErrorKind::NotFound => keys::CAPTURE_OUTPUT_DIRECTORY_MISSING,
+        io::ErrorKind::NotADirectory => keys::CAPTURE_OUTPUT_NOT_A_DIRECTORY,
+        io::ErrorKind::StorageFull => keys::CAPTURE_OUTPUT_NO_SPACE,
+        io::ErrorKind::FileTooLarge => keys::CAPTURE_OUTPUT_FILE_TOO_LARGE,
+        _ => fallback,
     }
 }
 
 impl fmt::Display for Error {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Usage(reason) => write!(f, "invalid arguments: {reason}"),
-            Self::Device { path, reason } => match reason {
-                DeviceError::RelativePath => {
-                    f.write_str("device: use an absolute /dev/videoN or /dev/v4l/... path")
-                }
-                DeviceError::NotVideoNode => {
-                    write!(f, "device: {} is not a V4L2 video node", path.display())
-                }
-                DeviceError::NotCharacterDevice => {
-                    write!(f, "device: {} is not a character device", path.display())
-                }
-                DeviceError::Resolve(source) => {
-                    write!(f, "resolve device {}: {source}", path.display())
-                }
-                DeviceError::Inspect(source) => {
-                    write!(f, "inspect device {}: {source}", path.display())
-                }
-            },
-            Self::Io {
-                operation,
-                path,
-                source,
-            } => {
-                let verb = match operation {
-                    IoOperation::ReadDirectory => "read directory",
-                    IoOperation::ReadEntry => "read entry in",
-                    IoOperation::ResolvePath => "resolve",
-                    IoOperation::InspectPath => "inspect",
-                };
-                write!(f, "{verb} {}: {source}", path.display())
-            }
-            Self::Tool(reason) => reason.fmt(f),
-            Self::Capture(reason) => match reason {
-                CaptureError::MissingPngHeader => {
-                    f.write_str("capture: FFmpeg did not return a PNG header")
-                }
-                CaptureError::InvalidPngDimensions => {
-                    f.write_str("capture: invalid PNG dimensions")
-                }
-                CaptureError::OutputExists { path, .. } => write!(
-                    f,
-                    "capture: output already exists: {}. Choose a new output path",
-                    path.display()
-                ),
-                CaptureError::InspectOutput { path, source } => {
-                    write!(f, "inspect {}: {source}", path.display())
-                }
-                CaptureError::CreateOutput { path, source } => {
-                    write!(f, "create {}: {source}", path.display())
-                }
-                CaptureError::WriteOutput {
-                    path,
-                    source,
-                    cleanup_error,
-                } => {
-                    write!(f, "write {}: {source}", path.display())?;
-                    if let Some(cleanup_error) = cleanup_error {
-                        write!(f, ". Incomplete output cleanup failed: {cleanup_error}")?;
-                    }
-                    Ok(())
-                }
-            },
+        write!(f, "[{}] {}", self.code().as_str(), self.key())?;
+        if let Self::Tool(ToolError::Exit {
+            program, status, ..
+        }) = self
+        {
+            write!(f, " ({program}, {status})")?;
         }
+        if let Some(source) = error::Error::source(self) {
+            write!(f, ": {source}")?;
+        }
+        if let Some(cleanup_error) = self.cleanup_error() {
+            write!(f, " (cleanup: {cleanup_error})")?;
+        }
+        Ok(())
     }
 }
 
@@ -444,7 +397,7 @@ mod tests {
             ErrorDetails {
                 code: ErrorCode::Capture,
                 key: "capture_output_exists",
-                severity: "error",
+                severity: ErrorSeverity::Error,
                 args: vec!["sample.png".into()],
             }
         );
@@ -457,6 +410,9 @@ mod tests {
                 .kind(),
             io::ErrorKind::AlreadyExists
         );
+        let text = crate::locale::Locale::Russian.translate_error(&error.details());
+        assert!(text.contains("файл sample.png уже существует"));
+        assert!(!text.contains("/private/research"));
     }
 
     #[test]
@@ -475,12 +431,13 @@ mod tests {
             ErrorDetails {
                 code: ErrorCode::Device,
                 key: "device_busy",
-                severity: "error",
+                severity: ErrorSeverity::Error,
                 args: Vec::new(),
             }
         );
-        assert!(error.to_string().contains("device is busy"));
-        assert!(!error.to_string().contains("/dev/v4l/by-id/serial"));
+        let text = crate::cli::error_message(&error, crate::locale::Locale::English);
+        assert!(text.contains("device is busy"));
+        assert!(!text.contains("/dev/v4l/by-id/serial"));
         assert!(
             matches!(error, Error::Tool(ToolError::Exit { diagnostic: stored, .. }) if stored == diagnostic)
         );
@@ -495,8 +452,12 @@ mod tests {
         });
         assert_eq!(error.key(), "capture_write_output_failed");
         assert_eq!(error.source().unwrap().to_string(), "write failed");
-        assert!(error
-            .to_string()
-            .contains("Incomplete output cleanup failed"));
+        assert_eq!(
+            error.cleanup_error().unwrap().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        let text = crate::cli::error_message(&error, crate::locale::Locale::Russian);
+        assert!(text.contains("Не удалось удалить неполный файл"));
+        assert!(!text.contains("write failed"));
     }
 }
