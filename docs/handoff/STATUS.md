@@ -143,9 +143,13 @@ CLI 0.1.0 использует `v4l2-ctl` и FFmpeg. `probe` выводит те
 
 Разработка продолжается в `develop`. Задача VS Code **Microvidaris: собрать
 Linux release на GitHub** вручную запускает зарегистрированный workflow из
-этой ветки. Успешный запуск 50998236498 подтвердил проверки на runner,
-оптимизированную сборку Linux x86_64 и загрузку архива CLI в Actions Artifacts.
-Обычный push не публикует выпуск. [Проверочный запуск](https://github.com/weerci-source/microvidaris/actions/runs/50998236498)
+этой ветки. В запуске 50999487062 для `4652a08` прошли проверка формата,
+`cargo check`, 18 модульных и 6 интеграционных тестов, Clippy и сборка
+оптимизированного Linux x86_64. Архив из Actions Artifacts загружен и
+проверен на MX Linux. Бинарник сообщает версию `0.1.0`, а `probe` без
+аргумента выдаёт ожидаемое сообщение на русском и английском с кодом `2`.
+[Сборка](https://github.com/weerci-source/microvidaris/actions/runs/50999487062) ·
+[Артефакт](https://github.com/weerci-source/microvidaris/actions/runs/50999487062/artifacts/17521773293)
 
 ## Следующий шаг
 
