@@ -147,7 +147,7 @@ GitHub Actions проверяет форматирование, сборку, т
 с оптимизированным бинарником. Thin LTO и удаление отладочных символов
 настроены в workflow. Срок хранения артефакта составляет 30 дней. Запуск
 сборки связан с созданием специальной ветки, а GitHub Releases предназначен
-для будущих выпусков продукта. [События GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#create)
+для будущих выпусков продукта. [События GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)
 
 Для запуска распакованного CLI нужны системные утилиты из раздела требований.
 Быстрая проверка бинарника выполняется командами `./microvidaris-cli --version`

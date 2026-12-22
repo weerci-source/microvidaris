@@ -7,14 +7,17 @@ on:
         description: Commit expected by the caller
         required: false
         type: string
-  create:
+  push:
+    branches:
+      - develop
+      - 'build-preview-*'
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.event_name == 'workflow_dispatch' || (github.event.ref_type == 'branch' && startsWith(github.ref_name, 'build-preview-'))
+    if: github.event_name == 'workflow_dispatch' || (github.event.created && startsWith(github.ref_name, 'build-preview-'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
