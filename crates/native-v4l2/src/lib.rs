@@ -7,9 +7,15 @@ use edgefirst_v4l2::{
     uapi::{v4l2_format, V4L2_FIELD_ANY},
     Error as DriverError, ErrorKind,
 };
-use std::{error, fmt, io, path::{Path, PathBuf}, time::{Duration, Instant}};
+use std::{
+    error, fmt, io,
+    path::{Path, PathBuf},
+    time::{Duration, Instant},
+};
 
 pub use edgefirst_v4l2::queue::{TimestampClock, TimestampSource};
+
+pub const MAX_FRAME_WAIT: Duration = Duration::from_secs(60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct CaptureRequest {
@@ -57,7 +63,10 @@ pub enum CaptureError {
     InvalidRequest,
     InvalidBuffer,
     Timeout,
-    Cleanup { cause: Box<Self>, cleanup: Box<Self> },
+    Cleanup {
+        cause: Box<Self>,
+        cleanup: Box<Self>,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -82,7 +91,10 @@ impl CaptureError {
                 ErrorKind::Busy => Failure::Busy,
                 ErrorKind::PermissionDenied => Failure::AccessDenied,
                 ErrorKind::InvalidArgument | ErrorKind::Unsupported
-                    if matches!(source.op(), "VIDIOC_S_FMT" | "VIDIOC_S_PARM") => Failure::UnsupportedMode,
+                    if matches!(source.op(), "VIDIOC_S_FMT" | "VIDIOC_S_PARM") =>
+                {
+                    Failure::UnsupportedMode
+                }
                 _ => Failure::Io,
             },
             Self::UnsupportedNode => Failure::UnsupportedNode,
@@ -94,7 +106,10 @@ impl CaptureError {
     }
 
     pub fn with_cleanup(self, cleanup: Self) -> Self {
-        Self::Cleanup { cause: Box::new(self), cleanup: Box::new(cleanup) }
+        Self::Cleanup {
+            cause: Box::new(self),
+            cleanup: Box::new(cleanup),
+        }
     }
 }
 
@@ -142,12 +157,14 @@ impl CaptureSession {
         {
             return Err(CaptureError::InvalidRequest);
         }
-        let device = Device::open(path)?;
+        let device = Device::open(path).map_err(|error| source_at(path, error))?;
         let caps = device.capabilities();
         if !caps.is_capture() || !caps.has_streaming() {
             return Err(CaptureError::UnsupportedNode);
         }
-        let buffer_type = caps.capture_buf_type().ok_or(CaptureError::UnsupportedNode)?;
+        let buffer_type = caps
+            .capture_buf_type()
+            .ok_or(CaptureError::UnsupportedNode)?;
         let mode = negotiate(&device, buffer_type, request)?;
         let mut queue = Queue::new(&device, buffer_type)?;
         let count = queue.request(Memory::Mmap, 3)?;
@@ -161,7 +178,13 @@ impl CaptureSession {
             queue.enqueue(index, &planes, None)?;
         }
         queue.stream_on()?;
-        Ok(Self { queue, mappings, path: path.to_owned(), mode, active: true })
+        Ok(Self {
+            queue,
+            mappings,
+            path: path.to_owned(),
+            mode,
+            active: true,
+        })
     }
 
     pub fn mode(&self) -> &CaptureMode {
@@ -169,13 +192,24 @@ impl CaptureSession {
     }
 
     pub fn next_frame(&mut self, timeout: Duration) -> Result<Frame> {
+        if timeout > MAX_FRAME_WAIT {
+            return Err(CaptureError::InvalidRequest);
+        }
         let mut remaining = timeout;
         let started = Instant::now();
         let buffer = loop {
-            if !self.queue.wait(Some(remaining)).map_err(|error| source_at(&self.path, error))? {
+            if !self
+                .queue
+                .wait(Some(remaining))
+                .map_err(|error| source_at(&self.path, error))?
+            {
                 return Err(CaptureError::Timeout);
             }
-            if let Some(buffer) = self.queue.dequeue().map_err(|error| source_at(&self.path, error))? {
+            if let Some(buffer) = self
+                .queue
+                .dequeue()
+                .map_err(|error| source_at(&self.path, error))?
+            {
                 break buffer;
             }
             remaining = timeout.saturating_sub(started.elapsed());
@@ -186,20 +220,31 @@ impl CaptureSession {
 
         let frame = self.copy_frame(buffer);
         let planes = vec![Plane::mmap(); self.queue.num_planes()];
-        let requeue = self.queue.enqueue(buffer.index, &planes, None).map_err(|error| source_at(&self.path, error));
+        let requeue = self
+            .queue
+            .enqueue(buffer.index, &planes, None)
+            .map_err(|error| source_at(&self.path, error));
         combine(frame, requeue)
     }
 
     pub fn stop(mut self) -> Result<()> {
-        let result = self.queue.stream_off().map_err(|error| source_at(&self.path, error));
+        let result = self
+            .queue
+            .stream_off()
+            .map_err(|error| source_at(&self.path, error));
         self.active = false;
         result?;
         self.mappings.clear();
-        self.queue.free().map_err(|error| source_at(&self.path, error))
+        self.queue
+            .free()
+            .map_err(|error| source_at(&self.path, error))
     }
 
     fn copy_frame(&self, buffer: Dequeued) -> Result<Frame> {
-        let mappings = self.mappings.get(buffer.index as usize).ok_or(CaptureError::InvalidBuffer)?;
+        let mappings = self
+            .mappings
+            .get(buffer.index as usize)
+            .ok_or(CaptureError::InvalidBuffer)?;
         let usage = buffer.planes();
         if buffer.flags.is_error() || usage.len() != mappings.len() {
             return Err(CaptureError::InvalidBuffer);
@@ -210,7 +255,11 @@ impl CaptureSession {
             // SAFETY: dequeue transferred this index to this session. The queue is
             // private, and next_frame requeues only after the bytes have been copied.
             let bytes = unsafe { mapping.as_slice() }[range].to_vec();
-            planes.push(FramePlane { bytes_used: plane.bytesused, data_offset: plane.data_offset, bytes });
+            planes.push(FramePlane {
+                bytes_used: plane.bytesused,
+                data_offset: plane.data_offset,
+                bytes,
+            });
         }
         Ok(Frame {
             sequence: buffer.sequence,
@@ -274,8 +323,18 @@ fn format_view(format: &mut v4l2_format, buffer_type: BufType) -> Result<FormatV
 
 fn apply_format(format: FormatView<'_>, request: CaptureRequest) {
     let (width, height, fourcc, field) = match format {
-        FormatView::Single(format) => (&mut format.width, &mut format.height, &mut format.pixelformat, &mut format.field),
-        FormatView::Multi(format) => (&mut format.width, &mut format.height, &mut format.pixelformat, &mut format.field),
+        FormatView::Single(format) => (
+            &mut format.width,
+            &mut format.height,
+            &mut format.pixelformat,
+            &mut format.field,
+        ),
+        FormatView::Multi(format) => (
+            &mut format.width,
+            &mut format.height,
+            &mut format.pixelformat,
+            &mut format.field,
+        ),
     };
     if let Some((w, h)) = request.size {
         (*width, *height) = (w, h);
@@ -286,34 +345,89 @@ fn apply_format(format: FormatView<'_>, request: CaptureRequest) {
     *field = V4L2_FIELD_ANY;
 }
 
-fn negotiate(device: &Device, buffer_type: BufType, request: CaptureRequest) -> Result<CaptureMode> {
+fn negotiate(
+    device: &Device,
+    buffer_type: BufType,
+    request: CaptureRequest,
+) -> Result<CaptureMode> {
     let mut format = device.format(buffer_type)?;
     if request.size.is_some() || request.fourcc.is_some() {
         apply_format(format_view(&mut format, buffer_type)?, request);
         device.set_format(&mut format)?;
     }
     let interval = match request.interval {
-        Some((numerator, denominator)) => Some(device.set_frame_interval(buffer_type, Fraction { numerator, denominator })?),
+        Some((numerator, denominator)) => Some(device.set_frame_interval(
+            buffer_type,
+            Fraction {
+                numerator,
+                denominator,
+            },
+        )?),
         None => match device.frame_interval(buffer_type) {
             Err(error) if error.kind() == ErrorKind::Unsupported => None,
             result => result?,
         },
     };
     let interval = interval.and_then(|interval| {
-        (interval.numerator != 0 && interval.denominator != 0).then_some((interval.numerator, interval.denominator))
+        (interval.numerator != 0 && interval.denominator != 0)
+            .then_some((interval.numerator, interval.denominator))
     });
     let (size, fourcc, planes) = match format_view(&mut format, buffer_type)? {
-        FormatView::Single(format) => ((format.width, format.height), format.pixelformat,
-            vec![PlaneLayout { bytes_per_line: format.bytesperline, size_image: format.sizeimage }]),
+        FormatView::Single(format) => (
+            (format.width, format.height),
+            format.pixelformat,
+            vec![PlaneLayout {
+                bytes_per_line: format.bytesperline,
+                size_image: format.sizeimage,
+            }],
+        ),
         FormatView::Multi(format) => {
-            let planes = format.plane_fmt.get(..usize::from(format.num_planes)).ok_or(CaptureError::InvalidBuffer)?;
-            ((format.width, format.height), format.pixelformat, planes.iter().map(|plane| PlaneLayout {
-                bytes_per_line: plane.bytesperline, size_image: plane.sizeimage,
-            }).collect())
+            let planes = format
+                .plane_fmt
+                .get(..usize::from(format.num_planes))
+                .ok_or(CaptureError::InvalidBuffer)?;
+            (
+                (format.width, format.height),
+                format.pixelformat,
+                planes
+                    .iter()
+                    .map(|plane| PlaneLayout {
+                        bytes_per_line: plane.bytesperline,
+                        size_image: plane.sizeimage,
+                    })
+                    .collect(),
+            )
         }
     };
     if size.0 == 0 || size.1 == 0 || planes.is_empty() {
         return Err(CaptureError::InvalidBuffer);
     }
-    Ok(CaptureMode { size, fourcc: fourcc.to_le_bytes(), interval, planes })
+    Ok(CaptureMode {
+        size,
+        fourcc: fourcc.to_le_bytes(),
+        interval,
+        planes,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn payload_range_excludes_padding_and_rejects_out_of_bounds() {
+        assert_eq!(payload_range(8, 24, 64).unwrap(), 8..24);
+        assert!(payload_range(8, 65, 64).is_err());
+        assert!(payload_range(24, 24, 64).is_err());
+    }
+
+    #[test]
+    fn cleanup_preserves_the_original_failure() {
+        let error = combine::<()>(Err(CaptureError::Timeout), Err(CaptureError::InvalidBuffer))
+            .unwrap_err();
+        assert_eq!(error.failure(), Failure::Timeout);
+        assert!(
+            matches!(error, CaptureError::Cleanup { cleanup, .. } if cleanup.failure() == Failure::InvalidBuffer)
+        );
+    }
 }

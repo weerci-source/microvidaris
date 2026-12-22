@@ -1,11 +1,15 @@
 use crate::{
     backend::{self, CaptureOptions},
-    capabilities::{DeviceCapabilities, FrameInterval, FrameSize},
+    capabilities::{DeviceCapabilities, FourCc, FrameInterval, FrameSize},
     error::{ErrorCode, ToolError, UsageError},
     locale::Locale,
     Error, Result,
 };
-use std::{ffi::OsString, path::PathBuf};
+use std::{
+    ffi::OsString,
+    num::NonZeroU32,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Action {
@@ -15,11 +19,24 @@ pub enum Action {
     List,
     Probe(PathBuf),
     Capabilities(PathBuf),
+    Stream {
+        device: PathBuf,
+        options: StreamOptions,
+    },
     Capture {
         device: PathBuf,
         output: PathBuf,
         options: CaptureOptions,
     },
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct StreamOptions {
+    frames: u32,
+    timeout_ms: u32,
+    size: Option<(u32, u32)>,
+    fourcc: Option<FourCc>,
+    fps: Option<u32>,
 }
 
 pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action> {
@@ -34,6 +51,11 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action> {
         Some("capabilities") => {
             Action::Capabilities(required_path(&mut args, "capabilities", "DEVICE")?)
         }
+        Some("stream") => {
+            let device = required_path(&mut args, "stream", "DEVICE")?;
+            let options = parse_stream_options(&mut args)?;
+            Action::Stream { device, options }
+        }
         Some("capture") => {
             let device = required_path(&mut args, "capture", "DEVICE")?;
             let output = required_path(&mut args, "capture", "OUTPUT.png")?;
@@ -45,11 +67,7 @@ pub fn parse(args: impl IntoIterator<Item = OsString>) -> Result<Action> {
                 let value = value.to_str().ok_or(UsageError::NonUtf8OptionValue)?;
                 match flag.to_str() {
                     Some("--size") if options.size.is_none() => {
-                        let (w, h) = value.split_once('x').ok_or(UsageError::InvalidSizeSyntax)?;
-                        options.size = Some((
-                            w.parse().map_err(UsageError::InvalidWidth)?,
-                            h.parse().map_err(UsageError::InvalidHeight)?,
-                        ));
+                        options.size = Some(parse_size(value)?);
                     }
                     Some("--fps") if options.fps.is_none() => {
                         options.fps = Some(value.parse().map_err(UsageError::InvalidFps)?);
@@ -84,6 +102,68 @@ fn required_path(
         .next()
         .ok_or(UsageError::MissingArgument { command, argument })?;
     Ok(path.into())
+}
+
+fn parse_size(value: &str) -> Result<(u32, u32)> {
+    let (width, height) = value.split_once('x').ok_or(UsageError::InvalidSizeSyntax)?;
+    Ok((
+        width.parse().map_err(UsageError::InvalidWidth)?,
+        height.parse().map_err(UsageError::InvalidHeight)?,
+    ))
+}
+
+fn parse_stream_options(args: &mut impl Iterator<Item = OsString>) -> Result<StreamOptions> {
+    let mut frames = None;
+    let mut timeout_ms = None;
+    let mut size = None;
+    let mut fourcc = None;
+    let mut fps = None;
+    while let Some(flag) = args.next() {
+        let Some(value) = args.next() else {
+            return Err(UsageError::MissingOptionValue(flag).into());
+        };
+        let value = value.to_str().ok_or(UsageError::NonUtf8OptionValue)?;
+        match flag.to_str() {
+            Some("--frames") if frames.is_none() => {
+                frames = Some(
+                    value
+                        .parse::<NonZeroU32>()
+                        .map_err(UsageError::InvalidFrameCount)?
+                        .get(),
+                );
+            }
+            Some("--timeout-ms") if timeout_ms.is_none() => {
+                let millis = value.parse::<u32>().map_err(UsageError::InvalidFrameWait)?;
+                if millis > 60_000 {
+                    return Err(UsageError::FrameWaitOutOfRange.into());
+                }
+                timeout_ms = Some(millis);
+            }
+            Some("--size") if size.is_none() => size = Some(parse_size(value)?),
+            Some("--fps") if fps.is_none() => {
+                fps = Some(value.parse().map_err(UsageError::InvalidFps)?)
+            }
+            Some("--fourcc") if fourcc.is_none() => {
+                let bytes: [u8; 4] = value
+                    .as_bytes()
+                    .try_into()
+                    .map_err(|_| UsageError::InvalidFourCc)?;
+                if !bytes.iter().all(|byte| (b' '..=b'~').contains(byte)) {
+                    return Err(UsageError::InvalidFourCc.into());
+                }
+                fourcc = Some(FourCc(bytes));
+            }
+            _ => return Err(UsageError::UnknownOrRepeatedOption(flag).into()),
+        }
+    }
+    backend::validate_capture_mode(size, fps)?;
+    Ok(StreamOptions {
+        frames: frames.unwrap_or(3),
+        timeout_ms: timeout_ms.unwrap_or(2000),
+        size,
+        fourcc,
+        fps,
+    })
 }
 
 pub fn execute(action: Action) -> Result<()> {
@@ -159,6 +239,7 @@ pub fn execute_localized(action: Action, locale: Locale) -> Result<()> {
             );
             print_capabilities(&report, locale);
         }
+        Action::Stream { device, options } => execute_stream(&device, options, locale)?,
         Action::Capture {
             device,
             output,
@@ -181,18 +262,126 @@ pub fn execute_localized(action: Action, locale: Locale) -> Result<()> {
                 .size
                 .filter(|size| *size != (info.width, info.height))
             {
-                let message = locale.translate(
+                warn(
+                    locale,
                     "capture_size_adjusted",
                     &[
                         format!("{width}x{height}"),
                         format!("{}x{}", info.width, info.height),
                     ],
                 );
-                eprintln!("{}", locale.translate("cli_warning", &[message]));
             }
         }
     }
     Ok(())
+}
+
+#[cfg(target_pointer_width = "64")]
+fn execute_stream(device: &Path, options: StreamOptions, locale: Locale) -> Result<()> {
+    let request = backend::CaptureRequest {
+        size: options.size,
+        fourcc: options.fourcc.map(|code| code.0),
+        interval: options.fps.map(|fps| (1, fps)),
+    };
+    let timeout = std::time::Duration::from_millis(u64::from(options.timeout_ms));
+    backend::with_capture_session(device, request, |session| {
+        let mode = session.mode();
+        let (width, height) = mode.size;
+        let fourcc = FourCc(mode.fourcc);
+        println!(
+            "{}",
+            locale.translate(
+                "cli_stream_negotiated",
+                &[width.to_string(), height.to_string(), fourcc.to_string()]
+            )
+        );
+        if let Some((w, h)) = request.size.filter(|size| *size != mode.size) {
+            warn(
+                locale,
+                "capture_size_adjusted",
+                &[format!("{w}x{h}"), format!("{width}x{height}")],
+            );
+        }
+        if let Some(requested) = options.fourcc.filter(|requested| *requested != fourcc) {
+            warn(
+                locale,
+                "capture_fourcc_adjusted",
+                &[requested.to_string(), fourcc.to_string()],
+            );
+        }
+        match mode.interval {
+            Some((numerator, denominator)) => {
+                println!(
+                    "{}",
+                    locale.translate(
+                        "cli_stream_interval",
+                        &[numerator.to_string(), denominator.to_string()]
+                    )
+                );
+                if let Some(fps) = options
+                    .fps
+                    .filter(|fps| u64::from(numerator) * u64::from(*fps) != u64::from(denominator))
+                {
+                    warn(
+                        locale,
+                        "capture_interval_adjusted",
+                        &[
+                            fps.to_string(),
+                            numerator.to_string(),
+                            denominator.to_string(),
+                        ],
+                    );
+                }
+            }
+            None => println!(
+                "{}",
+                locale.translate("cli_stream_interval_unavailable", &[])
+            ),
+        }
+        for (index, plane) in mode.planes.iter().enumerate() {
+            println!(
+                "{}",
+                locale.translate(
+                    "cli_stream_plane",
+                    &[
+                        index.to_string(),
+                        plane.bytes_per_line.to_string(),
+                        plane.size_image.to_string()
+                    ]
+                )
+            );
+        }
+        for _ in 0..options.frames {
+            let frame = session.next_frame(timeout)?;
+            let bytes: usize = frame.planes.iter().map(|plane| plane.bytes.len()).sum();
+            println!(
+                "{}",
+                locale.translate(
+                    "cli_stream_frame",
+                    &[
+                        frame.sequence.to_string(),
+                        bytes.to_string(),
+                        frame.timestamp.as_micros().to_string(),
+                        format!("{:?}", frame.timestamp_clock),
+                        format!("{:?}", frame.timestamp_source),
+                    ]
+                )
+            );
+        }
+        Ok(())
+    })
+}
+
+#[cfg(not(target_pointer_width = "64"))]
+fn execute_stream(_device: &Path, _options: StreamOptions, _locale: Locale) -> Result<()> {
+    Err(Error::Capture(
+        crate::error::CaptureError::StreamPlatformUnsupported,
+    ))
+}
+
+fn warn(locale: Locale, key: &str, args: &[String]) {
+    let message = locale.translate(key, args);
+    eprintln!("{}", locale.translate("cli_warning", &[message]));
 }
 
 fn print_capabilities(report: &DeviceCapabilities, locale: Locale) {
@@ -324,9 +513,9 @@ pub fn error_message(error: &Error, locale: Locale) -> String {
         message = locale.translate("cli_invalid_arguments", &[message]);
     }
     let mut message = locale.translate("cli_error", &[message]);
-    if error.cleanup_error().is_some() {
+    if let Some(key) = error.cleanup_key() {
         message.push_str(". ");
-        message.push_str(&locale.translate("capture_cleanup_failed", &[]));
+        message.push_str(&locale.translate(key, &[]));
     }
     message
 }
@@ -348,7 +537,46 @@ mod tests {
     fn explicit_device_required() {
         assert!(p(&["capture"]).is_err());
         assert!(p(&["probe"]).is_err());
+        assert!(p(&["stream"]).is_err());
         assert!(p(&["capture", "/dev/video2"]).is_err());
+    }
+
+    #[test]
+    fn parses_stream_mode_and_accepts_nonblocking_wait() {
+        let action = p(&[
+            "stream",
+            "/dev/video7",
+            "--size",
+            "800x600",
+            "--fourcc",
+            "YUYV",
+            "--fps",
+            "25",
+            "--frames",
+            "4",
+            "--timeout-ms",
+            "0",
+        ])
+        .unwrap();
+        assert_eq!(
+            action,
+            Action::Stream {
+                device: "/dev/video7".into(),
+                options: StreamOptions {
+                    frames: 4,
+                    timeout_ms: 0,
+                    size: Some((800, 600)),
+                    fourcc: Some(FourCc(*b"YUYV")),
+                    fps: Some(25),
+                },
+            }
+        );
+        assert_eq!(
+            p(&["stream", "/dev/video7", "--timeout-ms", "60001"])
+                .unwrap_err()
+                .key(),
+            "usage_invalid_frame_wait"
+        );
     }
 
     #[test]

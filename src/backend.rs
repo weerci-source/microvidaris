@@ -16,6 +16,11 @@ use std::{
 };
 
 mod report;
+#[cfg(target_pointer_width = "64")]
+mod stream;
+
+#[cfg(target_pointer_width = "64")]
+pub use stream::{start_capture_session, with_capture_session, CaptureRequest, CaptureSession};
 
 pub use crate::capabilities::DeviceInfo as VideoDevice;
 
@@ -244,15 +249,7 @@ pub struct CaptureOptions {
 
 impl CaptureOptions {
     pub fn validate(&self) -> Result<()> {
-        if self
-            .size
-            .is_some_and(|(w, h)| !(1..=8192).contains(&w) || !(1..=8192).contains(&h))
-        {
-            return Err(UsageError::SizeOutOfRange.into());
-        }
-        if self.fps.is_some_and(|fps| !(1..=240).contains(&fps)) {
-            return Err(UsageError::FpsOutOfRange.into());
-        }
+        validate_capture_mode(self.size, self.fps)?;
         if self.input_format.as_ref().is_some_and(|f| {
             f.is_empty()
                 || f.len() > 32
@@ -262,6 +259,16 @@ impl CaptureOptions {
         }
         Ok(())
     }
+}
+
+pub(crate) fn validate_capture_mode(size: Option<(u32, u32)>, fps: Option<u32>) -> Result<()> {
+    if size.is_some_and(|(w, h)| !(1..=8192).contains(&w) || !(1..=8192).contains(&h)) {
+        return Err(UsageError::SizeOutOfRange.into());
+    }
+    if fps.is_some_and(|fps| !(1..=240).contains(&fps)) {
+        return Err(UsageError::FpsOutOfRange.into());
+    }
+    Ok(())
 }
 
 fn capture_arguments(device: &Path, options: &CaptureOptions) -> Vec<OsString> {

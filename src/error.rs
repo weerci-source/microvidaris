@@ -43,6 +43,10 @@ pub enum UsageError {
     InvalidFps(ParseIntError),
     SizeOutOfRange,
     FpsOutOfRange,
+    InvalidFourCc,
+    InvalidFrameCount(ParseIntError),
+    InvalidFrameWait(ParseIntError),
+    FrameWaitOutOfRange,
     InvalidInputFormat,
     InvalidOutputExtension,
 }
@@ -55,6 +59,8 @@ pub enum DeviceError {
     Resolve(io::Error),
     Inspect(io::Error),
     InvalidCapabilities(ReportField),
+    #[cfg(target_pointer_width = "64")]
+    NativeStream(microvidaris_v4l2::CaptureError),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -94,6 +100,9 @@ pub enum ToolExitReason {
 
 #[derive(Debug)]
 pub enum CaptureError {
+    #[cfg(target_pointer_width = "64")]
+    NativeStream(microvidaris_v4l2::CaptureError),
+    StreamPlatformUnsupported,
     MissingPngHeader,
     InvalidPngDimensions,
     OutputExists {
@@ -118,7 +127,11 @@ pub enum CaptureError {
 impl CaptureError {
     fn output_path(&self) -> Option<&Path> {
         match self {
-            Self::MissingPngHeader | Self::InvalidPngDimensions => None,
+            #[cfg(target_pointer_width = "64")]
+            Self::NativeStream(_) => None,
+            Self::StreamPlatformUnsupported
+            | Self::MissingPngHeader
+            | Self::InvalidPngDimensions => None,
             Self::OutputExists { path, .. }
             | Self::InspectOutput { path, .. }
             | Self::CreateOutput { path, .. }
@@ -233,6 +246,11 @@ impl Error {
                 UsageError::InvalidFps(_) => "usage_invalid_fps",
                 UsageError::SizeOutOfRange => "usage_size_out_of_range",
                 UsageError::FpsOutOfRange => "usage_fps_out_of_range",
+                UsageError::InvalidFourCc => "usage_invalid_fourcc",
+                UsageError::InvalidFrameCount(_) => "usage_invalid_frame_count",
+                UsageError::InvalidFrameWait(_) | UsageError::FrameWaitOutOfRange => {
+                    "usage_invalid_frame_wait"
+                }
                 UsageError::InvalidInputFormat => "usage_invalid_input_format",
                 UsageError::InvalidOutputExtension => "usage_invalid_output_extension",
             },
@@ -241,6 +259,8 @@ impl Error {
                 DeviceError::NotVideoNode => "device_not_video_node",
                 DeviceError::NotCharacterDevice => "device_not_character_device",
                 DeviceError::InvalidCapabilities(_) => "device_capabilities_invalid",
+                #[cfg(target_pointer_width = "64")]
+                DeviceError::NativeStream(source) => native_stream_key(source),
                 DeviceError::Resolve(source) | DeviceError::Inspect(source) => {
                     match source.kind() {
                         io::ErrorKind::NotFound => "device_not_found",
@@ -270,6 +290,9 @@ impl Error {
                 },
             },
             Self::Capture(reason) => match reason {
+                #[cfg(target_pointer_width = "64")]
+                CaptureError::NativeStream(source) => native_stream_key(source),
+                CaptureError::StreamPlatformUnsupported => "capture_stream_unsupported_platform",
                 CaptureError::MissingPngHeader => "capture_missing_png_header",
                 CaptureError::InvalidPngDimensions => "capture_invalid_png_dimensions",
                 CaptureError::OutputExists { .. } => "capture_output_exists",
@@ -322,6 +345,36 @@ impl Error {
             _ => None,
         }
     }
+
+    pub(crate) fn cleanup_key(&self) -> Option<&'static str> {
+        match self {
+            #[cfg(target_pointer_width = "64")]
+            Self::Capture(CaptureError::NativeStream(
+                microvidaris_v4l2::CaptureError::Cleanup { .. },
+            ))
+            | Self::Device {
+                reason: DeviceError::NativeStream(microvidaris_v4l2::CaptureError::Cleanup { .. }),
+                ..
+            } => Some("capture_stream_cleanup_failed"),
+            _ if self.cleanup_error().is_some() => Some("capture_cleanup_failed"),
+            _ => None,
+        }
+    }
+}
+
+#[cfg(target_pointer_width = "64")]
+fn native_stream_key(source: &microvidaris_v4l2::CaptureError) -> &'static str {
+    use microvidaris_v4l2::Failure;
+    match source.failure() {
+        Failure::Busy => "device_busy",
+        Failure::Disconnected => "device_disconnected",
+        Failure::AccessDenied => "device_access_denied",
+        Failure::UnsupportedMode => "capture_unsupported_mode",
+        Failure::UnsupportedNode => "capture_stream_unsupported_node",
+        Failure::InvalidBuffer => "capture_stream_invalid_buffer",
+        Failure::Timeout => "capture_stream_timeout",
+        Failure::InvalidRequest | Failure::Io => "capture_stream_failed",
+    }
 }
 
 fn output_error_key(source: &io::Error, fallback: &'static str) -> &'static str {
@@ -365,8 +418,16 @@ impl error::Error for Error {
             Self::Usage(
                 UsageError::InvalidWidth(source)
                 | UsageError::InvalidHeight(source)
-                | UsageError::InvalidFps(source),
+                | UsageError::InvalidFps(source)
+                | UsageError::InvalidFrameCount(source)
+                | UsageError::InvalidFrameWait(source),
             ) => Some(source),
+            #[cfg(target_pointer_width = "64")]
+            Self::Capture(CaptureError::NativeStream(source))
+            | Self::Device {
+                reason: DeviceError::NativeStream(source),
+                ..
+            } => Some(source),
             Self::Io { source, .. }
             | Self::Device {
                 reason: DeviceError::Resolve(source) | DeviceError::Inspect(source),
@@ -391,6 +452,26 @@ impl error::Error for Error {
 mod tests {
     use super::*;
     use std::{error::Error as _, os::unix::process::ExitStatusExt};
+
+    #[test]
+    #[cfg(target_pointer_width = "64")]
+    fn stream_cleanup_keeps_the_primary_error_until_cli_translation() {
+        use microvidaris_v4l2::CaptureError as NativeError;
+
+        let source = NativeError::Timeout.with_cleanup(NativeError::InvalidBuffer);
+        let error = Error::Capture(CaptureError::NativeStream(source));
+        assert_eq!(error.code(), ErrorCode::Capture);
+        assert_eq!(error.key(), "capture_stream_timeout");
+        assert!(error.details().args.is_empty());
+        assert!(error
+            .source()
+            .is_some_and(|source| source.is::<NativeError>()));
+        let text = crate::cli::error_message(&error, crate::locale::Locale::Russian);
+        assert_eq!(
+            text,
+            "Ошибка: истекло время ожидания кадра. Не удалось штатно остановить поток"
+        );
+    }
 
     #[test]
     fn output_conflict_keeps_only_the_filename_in_public_arguments() {

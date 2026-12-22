@@ -41,9 +41,9 @@ jobs:
       - name: Check and test
         run: |
           cargo +stable fmt --all -- --check
-          cargo +stable check --all-targets --locked
-          cargo +stable test --locked
-          cargo +stable clippy --all-targets --locked -- -D warnings
+          cargo +stable check --workspace --all-targets --locked
+          cargo +stable test --workspace --locked
+          cargo +stable clippy --workspace --all-targets --locked -- -D warnings
 
       - name: Build and package the optimized CLI
         run: |

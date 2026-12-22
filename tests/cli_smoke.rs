@@ -104,6 +104,19 @@ fn capability_report_requires_an_explicit_video_node() {
 }
 
 #[test]
+#[cfg(target_pointer_width = "64")]
+fn stream_rejects_non_camera_without_external_tools() {
+    let result = cli()
+        .env("PATH", "/dev/null")
+        .args(["stream", "/dev/null"])
+        .output()
+        .unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    assert!(result.stdout.is_empty());
+    assert!(String::from_utf8_lossy(&result.stderr).contains("is not a V4L2 video node"));
+}
+
+#[test]
 fn will_not_overwrite_existing_output() {
     let dir = std::env::temp_dir().join(format!("microvidaris-test-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();

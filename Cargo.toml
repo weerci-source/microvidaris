@@ -6,6 +6,9 @@ rust-version = "1.100"
 description = "Diagnostic CLI for digital microscopy on Linux"
 publish = false
 
+[workspace]
+members = ["crates/native-v4l2"]
+
 [lib]
 name = "microvidaris"
 path = "src/lib.rs"
