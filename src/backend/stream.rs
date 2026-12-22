@@ -13,6 +13,12 @@ pub fn start_capture_session(path: &Path, request: CaptureRequest) -> Result<Cap
     CaptureSession::start(path, request).map_err(|source| stream_error(path, source))
 }
 
+pub fn set_scalar_control(path: &Path, id: u32, value: i32) -> Result<()> {
+    super::validate_device(path)?;
+    microvidaris_v4l2::set_scalar_control(path, id, value)
+        .map_err(|source| stream_error(path, source))
+}
+
 /// Runs a bounded capture operation and reports any failure to release the queue.
 pub fn with_capture_session<T>(
     path: &Path,
@@ -26,7 +32,11 @@ pub fn with_capture_session<T>(
 
 fn stream_error(path: &Path, source: StreamError) -> Error {
     match source.failure() {
-        Failure::Busy | Failure::Disconnected | Failure::AccessDenied => Error::Device {
+        Failure::Busy
+        | Failure::Disconnected
+        | Failure::AccessDenied
+        | Failure::ControlUnavailable
+        | Failure::InvalidControlValue => Error::Device {
             path: path.to_owned(),
             reason: DeviceError::NativeStream(source),
         },

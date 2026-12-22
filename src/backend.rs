@@ -20,7 +20,9 @@ mod report;
 mod stream;
 
 #[cfg(target_pointer_width = "64")]
-pub use stream::{start_capture_session, with_capture_session, CaptureRequest, CaptureSession};
+pub use stream::{
+    set_scalar_control, start_capture_session, with_capture_session, CaptureRequest, CaptureSession,
+};
 
 pub use crate::capabilities::DeviceInfo as VideoDevice;
 

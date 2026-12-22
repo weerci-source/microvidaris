@@ -371,6 +371,8 @@ fn native_stream_key(source: &microvidaris_v4l2::CaptureError) -> &'static str {
         Failure::AccessDenied => "device_access_denied",
         Failure::UnsupportedMode => "capture_unsupported_mode",
         Failure::UnsupportedNode => "capture_stream_unsupported_node",
+        Failure::ControlUnavailable => "device_control_unavailable",
+        Failure::InvalidControlValue => "device_control_invalid_value",
         Failure::InvalidBuffer => "capture_stream_invalid_buffer",
         Failure::Timeout => "capture_stream_timeout",
         Failure::InvalidRequest | Failure::Io => "capture_stream_failed",

@@ -1,0 +1,17 @@
+[package]
+name = "microvidaris-desktop"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+publish = false
+
+[workspace]
+
+[build-dependencies]
+tauri-build = "2.8.1"
+
+[dependencies]
+microvidaris = { path = "../.." }
+microvidaris-v4l2 = { path = "../../crates/native-v4l2" }
+serde = { version = "1.0.230", features = ["derive"] }
+tauri = "2.13.1"

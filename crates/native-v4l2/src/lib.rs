@@ -2,6 +2,7 @@
 #![deny(unsafe_op_in_unsafe_fn)]
 
 use edgefirst_v4l2::{
+    controls::{self, ControlType, ControlValue},
     device::{Device, Fraction},
     queue::{BufType, Dequeued, Mapping, Memory, Plane, Queue},
     uapi::{v4l2_format, V4L2_FIELD_ANY},
@@ -60,6 +61,9 @@ pub enum CaptureError {
     Driver(DriverError),
     Disconnected(DriverError),
     UnsupportedNode,
+    UnsupportedMode,
+    ControlUnavailable,
+    InvalidControlValue,
     InvalidRequest,
     InvalidBuffer,
     Timeout,
@@ -76,6 +80,8 @@ pub enum Failure {
     AccessDenied,
     UnsupportedMode,
     UnsupportedNode,
+    ControlUnavailable,
+    InvalidControlValue,
     InvalidRequest,
     InvalidBuffer,
     Timeout,
@@ -95,9 +101,23 @@ impl CaptureError {
                 {
                     Failure::UnsupportedMode
                 }
+                ErrorKind::InvalidArgument | ErrorKind::Unsupported
+                    if matches!(
+                        source.op(),
+                        "VIDIOC_QUERY_EXT_CTRL" | "VIDIOC_QUERYCTRL" | "VIDIOC_QUERYMENU"
+                    ) =>
+                {
+                    Failure::ControlUnavailable
+                }
+                ErrorKind::InvalidArgument if source.op() == "VIDIOC_S_EXT_CTRLS" => {
+                    Failure::InvalidControlValue
+                }
                 _ => Failure::Io,
             },
             Self::UnsupportedNode => Failure::UnsupportedNode,
+            Self::UnsupportedMode => Failure::UnsupportedMode,
+            Self::ControlUnavailable => Failure::ControlUnavailable,
+            Self::InvalidControlValue => Failure::InvalidControlValue,
             Self::InvalidRequest => Failure::InvalidRequest,
             Self::InvalidBuffer => Failure::InvalidBuffer,
             Self::Timeout => Failure::Timeout,
@@ -140,6 +160,38 @@ impl error::Error for CaptureError {
 }
 
 type Result<T> = std::result::Result<T, CaptureError>;
+
+/// Writes a readable scalar control after checking the driver's current flags and domain.
+pub fn set_scalar_control(path: &Path, id: u32, value: i32) -> Result<()> {
+    let device = Device::open(path).map_err(|error| source_at(path, error))?;
+    let info = controls::query(&device, id).map_err(|error| source_at(path, error))?;
+    if info.flags.is_inactive()
+        || info.flags.is_read_only()
+        || info.flags.is_write_only()
+        || info.flags.is_disabled()
+        || info.flags.is_grabbed()
+        || info.uses_payload()
+    {
+        return Err(CaptureError::ControlUnavailable);
+    }
+    let valid = match info.control_type {
+        ControlType::Menu | ControlType::IntegerMenu => {
+            u32::try_from(value).is_ok_and(|index| info.menu.iter().any(|item| item.index == index))
+        }
+        ControlType::Boolean | ControlType::Integer => {
+            let value = i64::from(value);
+            (info.minimum..=info.maximum).contains(&value)
+                && (info.step == 0 || value.abs_diff(info.minimum).is_multiple_of(info.step))
+        }
+        _ => return Err(CaptureError::ControlUnavailable),
+    };
+    if !valid {
+        return Err(CaptureError::InvalidControlValue);
+    }
+    controls::set(&device, &info, &ControlValue::Integer(value))
+        .map(|_| ())
+        .map_err(|error| source_at(path, error))
+}
 
 pub struct CaptureSession {
     // Close the queue fd before dropping mappings if STREAMOFF fails.
