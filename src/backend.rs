@@ -1,9 +1,11 @@
 //! Linux adapter. Discovery uses sysfs and udev links; probe and capture use
 //! established userspace tools. No dependency on a fixed camera index.
 use crate::{
+    capabilities::DeviceCapabilities,
     error::{CaptureError, DeviceError, IoOperation, ToolError, ToolExitReason, UsageError},
     Error, Result,
 };
+
 use std::{
     ffi::{OsStr, OsString},
     fs::{self, File, OpenOptions},
@@ -13,23 +15,9 @@ use std::{
     process::{Command, ExitStatus, Output, Stdio},
 };
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VideoDevice {
-    pub node: PathBuf,
-    pub name: String,
-    pub by_id: Vec<PathBuf>,
-    pub by_path: Vec<PathBuf>,
-}
+mod report;
 
-impl VideoDevice {
-    pub fn preferred_path(&self) -> &Path {
-        self.by_id
-            .first()
-            .or_else(|| self.by_path.first())
-            .map(PathBuf::as_path)
-            .unwrap_or(&self.node)
-    }
-}
+pub use crate::capabilities::DeviceInfo as VideoDevice;
 
 fn is_video_name(name: &OsStr) -> bool {
     name.to_str()
@@ -216,16 +204,34 @@ pub struct ProbeReport {
 
 pub fn probe(device: &Path) -> Result<ProbeReport> {
     validate_device(device)?;
-    let query = |flag: &str| -> Result<String> {
-        let args = ["-d".into(), device.as_os_str().to_owned(), flag.into()];
-        let result = run("v4l2-ctl", &args, 10, Some(device))?;
-        Ok(String::from_utf8_lossy(&result.stdout).into_owned())
-    };
     Ok(ProbeReport {
-        information: query("--all")?,
-        formats: query("--list-formats-ext")?,
-        controls: query("--list-ctrls-menus")?,
+        information: query(device, "--all")?,
+        formats: query(device, "--list-formats-ext")?,
+        controls: query(device, "--list-ctrls-menus")?,
     })
+}
+
+fn query(device: &Path, flag: &str) -> Result<String> {
+    let args = ["-d".into(), device.as_os_str().to_owned(), flag.into()];
+    let result = run("v4l2-ctl", &args, 10, Some(device))?;
+    Ok(String::from_utf8_lossy(&result.stdout).into_owned())
+}
+
+/// Read capabilities from one explicitly selected node without streaming.
+pub fn capabilities(device: &Path) -> Result<DeviceCapabilities> {
+    validate_device(device)?;
+    let invalid_report = |field| Error::Device {
+        path: device.to_owned(),
+        reason: DeviceError::InvalidCapabilities(field),
+    };
+    let mut result = report::information(&query(device, "--info")?).map_err(invalid_report)?;
+    if result.captures_video() {
+        result.formats =
+            report::formats(&query(device, "--list-formats-ext")?).map_err(invalid_report)?;
+    }
+    result.controls =
+        report::controls(&query(device, "--list-ctrls-menus")?).map_err(invalid_report)?;
+    Ok(result)
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

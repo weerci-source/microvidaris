@@ -20,7 +20,7 @@
 | Драйвер ядра | uvcvideo |
 | Версия драйвера | 6.12.122 на момент диагностики |
 | Текущий видеозахват | /dev/video2 |
-| Дополнительно связанные узлы | /dev/video3, /dev/media1; назначение video3 отдельно не проверялось |
+| Дополнительно связанные узлы | /dev/video3, /dev/media1. При P1 интерфейс `video-index1` определён как Metadata Capture |
 | Видимые свойства узла video2 | Video Capture, Streaming, Extended Pix Format |
 | Bus info | usb-0000:03:00.4-2 |
 

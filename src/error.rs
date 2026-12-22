@@ -1,4 +1,4 @@
-use crate::keys;
+use crate::{capabilities::ReportField, keys};
 use std::{
     error,
     ffi::OsString,
@@ -54,6 +54,7 @@ pub enum DeviceError {
     NotCharacterDevice,
     Resolve(io::Error),
     Inspect(io::Error),
+    InvalidCapabilities(ReportField),
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -239,6 +240,7 @@ impl Error {
                 DeviceError::RelativePath => keys::DEVICE_RELATIVE_PATH,
                 DeviceError::NotVideoNode => keys::DEVICE_NOT_VIDEO_NODE,
                 DeviceError::NotCharacterDevice => keys::DEVICE_NOT_CHARACTER_DEVICE,
+                DeviceError::InvalidCapabilities(_) => keys::DEVICE_CAPABILITIES_INVALID,
                 DeviceError::Resolve(source) | DeviceError::Inspect(source) => {
                     match source.kind() {
                         io::ErrorKind::NotFound => keys::DEVICE_NOT_FOUND,
@@ -356,6 +358,10 @@ impl fmt::Display for Error {
 impl error::Error for Error {
     fn source(&self) -> Option<&(dyn error::Error + 'static)> {
         match self {
+            Self::Device {
+                reason: DeviceError::InvalidCapabilities(source),
+                ..
+            } => Some(source),
             Self::Usage(
                 UsageError::InvalidWidth(source)
                 | UsageError::InvalidHeight(source)

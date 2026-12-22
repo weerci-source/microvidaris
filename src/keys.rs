@@ -50,6 +50,7 @@ catalog! {
     DEVICE_NOT_FOUND => ("device_not_found", 0, "the selected device was not found. Run list to check available devices", "выбранное устройство не найдено. Проверьте доступные устройства командой list"),
     DEVICE_ACCESS_DENIED => ("device_access_denied", 0, "permission denied when using the selected device", "нет прав доступа к выбранному устройству"),
     DEVICE_INSPECTION_FAILED => ("device_inspection_failed", 0, "could not inspect the selected device", "не удалось проверить выбранное устройство"),
+    DEVICE_CAPABILITIES_INVALID => ("device_capabilities_invalid", 0, "could not read the device capability report. Run probe to inspect the diagnostic output", "не удалось разобрать возможности устройства. Проверьте вывод диагностики командой probe"),
     DEVICE_BUSY => ("device_busy", 0, "device is busy. Close other applications using it and retry", "устройство занято. Закройте использующие его приложения и повторите попытку"),
     DEVICE_DISCONNECTED => ("device_disconnected", 0, "selected device is no longer available. Reconnect it and select it again", "выбранное устройство стало недоступно. Подключите его и выберите снова"),
 

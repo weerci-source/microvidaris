@@ -60,6 +60,17 @@ fn rejects_non_camera() {
 }
 
 #[test]
+fn capability_report_requires_an_explicit_video_node() {
+    let missing = cli().arg("capabilities").output().unwrap();
+    assert_eq!(missing.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&missing.stderr).contains("capabilities requires DEVICE"));
+
+    let non_camera = cli().args(["capabilities", "/dev/null"]).output().unwrap();
+    assert_eq!(non_camera.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&non_camera.stderr).contains("not a V4L2 video node"));
+}
+
+#[test]
 fn will_not_overwrite_existing_output() {
     let dir = std::env::temp_dir().join(format!("microvidaris-test-{}", std::process::id()));
     std::fs::create_dir(&dir).unwrap();
