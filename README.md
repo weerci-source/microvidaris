@@ -120,6 +120,7 @@ cargo run --locked --bin microvidaris-cli -- capture "$MICROSCOPE" captures/auto
 В репозитории есть:
 - задачи Rust: check, Rust: test, Rust: clippy;
 - задачи Microvidaris: doctor, Microvidaris: list;
+- отдельная задача **Microvidaris: собрать Linux release на GitHub**;
 - профиль CodeLLDB для запуска и отладки list;
 - рекомендации rust-analyzer и CodeLLDB.
 
@@ -131,6 +132,26 @@ cargo run --locked --bin microvidaris-cli -- capture "$MICROSCOPE" captures/auto
 ```bash
 cargo clippy --all-targets --locked -- -D warnings
 ```
+
+### Предварительная Linux-сборка из develop
+
+Открой `Tasks: Run Task` и выбери **Microvidaris: собрать Linux release на
+GitHub**, либо запусти `bash scripts/github-preview.sh` из корня проекта.
+Задача берёт коммит из чистой рабочей копии `develop` и использует обычную
+аутентификацию Git для `origin`. Она отправляет этот коммит в `develop` и в
+отдельную ветку `build-preview-*`, которая запускает workflow. Ссылка на
+запуски по этой ветке появляется в терминале.
+
+GitHub Actions проверяет форматирование, сборку, тесты и Clippy. В разделе
+**Artifacts** успешного запуска лежит архив `microvidaris-cli-linux-x86_64.tar.gz`
+с оптимизированным бинарником. Thin LTO и удаление отладочных символов
+настроены в workflow. Срок хранения артефакта составляет 30 дней. Запуск
+сборки связан с созданием специальной ветки, а GitHub Releases предназначен
+для будущих выпусков продукта. [События GitHub Actions](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push)
+
+Для запуска распакованного CLI нужны системные утилиты из раздела требований.
+Быстрая проверка бинарника выполняется командами `./microvidaris-cli --version`
+и `./microvidaris-cli doctor`.
 
 ## 6. Ограничения этапа
 

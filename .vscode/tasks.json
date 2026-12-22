@@ -5,6 +5,15 @@
     { "label": "Rust: test", "type": "process", "command": "cargo", "args": ["test", "--locked"], "problemMatcher": ["$rustc"], "group": { "kind": "test", "isDefault": true } },
     { "label": "Rust: clippy", "type": "process", "command": "cargo", "args": ["clippy", "--all-targets", "--locked", "--", "-D", "warnings"], "problemMatcher": ["$rustc"] },
     { "label": "Microvidaris: doctor", "type": "process", "command": "cargo", "args": ["run", "--locked", "--bin", "microvidaris-cli", "--", "doctor"], "problemMatcher": ["$rustc"] },
-    { "label": "Microvidaris: list", "type": "process", "command": "cargo", "args": ["run", "--locked", "--bin", "microvidaris-cli", "--", "list"], "problemMatcher": ["$rustc"] }
+    { "label": "Microvidaris: list", "type": "process", "command": "cargo", "args": ["run", "--locked", "--bin", "microvidaris-cli", "--", "list"], "problemMatcher": ["$rustc"] },
+    {
+      "label": "Microvidaris: собрать Linux release на GitHub",
+      "type": "process",
+      "command": "bash",
+      "args": ["scripts/github-preview.sh"],
+      "options": { "cwd": "${workspaceFolder}" },
+      "group": "build",
+      "problemMatcher": []
+    }
   ]
 }

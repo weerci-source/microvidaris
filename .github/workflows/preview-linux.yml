@@ -1,0 +1,48 @@
+name: Microvidaris Linux preview
+
+on:
+  push:
+    branches:
+      - 'build-preview-*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event.created && !github.event.deleted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      CARGO_TARGET_DIR: target
+      CARGO_PROFILE_RELEASE_LTO: thin
+      CARGO_PROFILE_RELEASE_STRIP: symbols
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Install Rust stable
+        run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
+
+      - name: Check and test
+        run: |
+          cargo +stable fmt --all -- --check
+          cargo +stable check --all-targets --locked
+          cargo +stable test --locked
+          cargo +stable clippy --all-targets --locked -- -D warnings
+
+      - name: Build and package the optimized CLI
+        run: |
+          cargo +stable build --release --locked --bin microvidaris-cli
+          target/release/microvidaris-cli --version
+          mkdir -p target/preview
+          tar -czf target/preview/microvidaris-cli-linux-x86_64.tar.gz -C target/release microvidaris-cli
+
+      - uses: actions/upload-artifact@bbbca2ddaa5d8feaa63e36b76fdaad77386f024f # v7.0.0
+        with:
+          name: microvidaris-cli-linux-x86_64-${{ github.sha }}
+          path: target/preview/microvidaris-cli-linux-x86_64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 30
