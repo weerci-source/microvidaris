@@ -1,0 +1,9 @@
+[package]
+name = "microvidaris-v4l2"
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.100"
+publish = false
+
+[dependencies]
+edgefirst-v4l2 = "=0.2.2"

@@ -2,7 +2,7 @@
 name = "microvidaris"
 version = "0.1.0"
 edition = "2021"
-rust-version = "1.85"
+rust-version = "1.100"
 description = "Diagnostic CLI for digital microscopy on Linux"
 publish = false
 
@@ -14,4 +14,5 @@ path = "src/lib.rs"
 name = "microvidaris-cli"
 path = "src/main.rs"
 
-[dependencies]
+[target.'cfg(all(target_os = "linux", target_pointer_width = "64"))'.dependencies]
+microvidaris-v4l2 = { path = "crates/native-v4l2" }
