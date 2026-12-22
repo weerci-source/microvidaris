@@ -1,16 +1,20 @@
 name: Microvidaris Linux preview
 
 on:
-  push:
-    branches:
-      - 'build-preview-*'
+  workflow_dispatch:
+    inputs:
+      expected_commit:
+        description: Commit expected by the caller
+        required: false
+        type: string
+  create:
 
 permissions:
   contents: read
 
 jobs:
   build:
-    if: github.event.created && !github.event.deleted
+    if: github.event_name == 'workflow_dispatch' || (github.event.ref_type == 'branch' && startsWith(github.ref_name, 'build-preview-'))
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
@@ -18,6 +22,12 @@ jobs:
       CARGO_PROFILE_RELEASE_LTO: thin
       CARGO_PROFILE_RELEASE_STRIP: symbols
     steps:
+      - name: Check the requested commit
+        if: inputs.expected_commit != ''
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: test "$EXPECTED_COMMIT" = "$GITHUB_SHA"
+
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
         with:
           persist-credentials: false
