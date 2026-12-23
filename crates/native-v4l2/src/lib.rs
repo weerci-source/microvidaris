@@ -3,12 +3,13 @@
 
 use edgefirst_v4l2::{
     controls::{self, ControlType, ControlValue},
-    device::{Device, Fraction},
+    device::{Device, Fraction, FrameIntervals, Size},
     queue::{BufType, Dequeued, Mapping, Memory, Plane, Queue},
     uapi::{v4l2_format, V4L2_FIELD_ANY},
     Error as DriverError, ErrorKind,
 };
 use std::{
+    collections::HashMap,
     error, fmt, io,
     path::{Path, PathBuf},
     time::{Duration, Instant},
@@ -160,6 +161,39 @@ impl error::Error for CaptureError {
 }
 
 type Result<T> = std::result::Result<T, CaptureError>;
+
+pub type FormatSize = ([u8; 4], (u32, u32));
+pub type DiscreteFramePeriods = HashMap<FormatSize, Vec<(u32, u32)>>;
+
+/// Reads exact seconds-per-frame fractions without changing or starting the stream.
+pub fn discrete_frame_periods(
+    path: &Path,
+    modes: impl IntoIterator<Item = FormatSize>,
+) -> Result<DiscreteFramePeriods> {
+    let mut modes = modes.into_iter().peekable();
+    if modes.peek().is_none() {
+        return Ok(HashMap::new());
+    }
+    let device = Device::open(path).map_err(|error| source_at(path, error))?;
+    let mut periods = HashMap::new();
+    for mode @ (fourcc, (width, height)) in modes {
+        match device.frame_intervals(u32::from_le_bytes(fourcc), Size { width, height }) {
+            Ok(FrameIntervals::Discrete(intervals)) => {
+                periods.insert(
+                    mode,
+                    intervals
+                        .into_iter()
+                        .map(|f| (f.numerator, f.denominator))
+                        .collect(),
+                );
+            }
+            Ok(_) => {}
+            Err(error) if error.kind() == ErrorKind::Unsupported => {}
+            Err(error) => return Err(source_at(path, error)),
+        }
+    }
+    Ok(periods)
+}
 
 /// Writes a readable scalar control after checking the driver's current flags and domain.
 pub fn set_scalar_control(path: &Path, id: u32, value: i32) -> Result<()> {

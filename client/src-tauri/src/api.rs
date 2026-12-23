@@ -5,7 +5,7 @@ use std::{
 
 use microvidaris::{
     backend,
-    capabilities::{ControlFlag, ControlKind, ControlValue, FrameInterval, FrameSize},
+    capabilities::{ControlFlag, ControlInfo, ControlKind, ControlValue, FrameSize},
     Error,
 };
 use serde::Serialize;
@@ -111,8 +111,17 @@ struct Rate {
     interval: [u32; 2],
 }
 
+impl Rate {
+    fn from_period((numerator, denominator): (u32, u32)) -> Option<Self> {
+        (numerator != 0 && denominator != 0).then(|| Self {
+            fps: f64::from(denominator) / f64::from(numerator),
+            interval: [numerator, denominator],
+        })
+    }
+}
+
 #[derive(Serialize)]
-struct Control {
+pub struct Control {
     id: u32,
     name: String,
     kind: &'static str,
@@ -140,38 +149,38 @@ pub async fn inspect_device(path: String) -> ApiResult<DeviceSettings> {
 fn settings(path: &Path) -> ApiResult<DeviceSettings> {
     let report = backend::capabilities(path)?;
     let video = report.captures_video();
-    let formats = report
+    let supported_formats = report
         .formats
         .into_iter()
-        .filter_map(|format| {
-            if !crate::preview::supports_fourcc(format.fourcc.0) {
-                return None;
-            }
+        .filter(|format| crate::preview::supports_fourcc(format.fourcc.0))
+        .collect::<Vec<_>>();
+    let periods = backend::discrete_frame_periods(
+        path,
+        supported_formats.iter().flat_map(|format| {
+            format.sizes.iter().filter_map(move |size| match size {
+                FrameSize::Discrete { size, .. } => {
+                    Some((format.fourcc.0, (size.width, size.height)))
+                }
+                _ => None,
+            })
+        }),
+    )?;
+    let formats = supported_formats
+        .into_iter()
+        .map(|format| {
             let sizes = format
                 .sizes
                 .into_iter()
                 .map(|size| match size {
-                    FrameSize::Discrete { size, intervals } => Size::Discrete {
+                    FrameSize::Discrete { size, .. } => Size::Discrete {
                         width: size.width,
                         height: size.height,
-                        rates: intervals
+                        rates: periods
+                            .get(&(format.fourcc.0, (size.width, size.height)))
                             .into_iter()
-                            .filter_map(|interval| match interval {
-                                FrameInterval::Discrete {
-                                    reported_fps,
-                                    period,
-                                } => {
-                                    let fps =
-                                        reported_fps.unwrap_or_else(|| 1.0 / period.as_secs_f64());
-                                    let denominator = (fps * 1000.0).round();
-                                    (denominator >= 1.0 && denominator <= f64::from(u32::MAX))
-                                        .then_some(Rate {
-                                            fps,
-                                            interval: [1000, denominator as u32],
-                                        })
-                                }
-                                _ => None,
-                            })
+                            .flatten()
+                            .copied()
+                            .filter_map(Rate::from_period)
                             .collect(),
                     },
                     FrameSize::Continuous { min, max } => Size::Range {
@@ -186,15 +195,22 @@ fn settings(path: &Path) -> ApiResult<DeviceSettings> {
                     },
                 })
                 .collect();
-            Some(Format {
+            Format {
                 fourcc: format.fourcc.to_string(),
                 description: format.description,
                 sizes,
-            })
+            }
         })
         .collect();
-    let controls = report
-        .controls
+    Ok(DeviceSettings {
+        video,
+        formats,
+        controls: displayable_controls(report.controls),
+    })
+}
+
+fn displayable_controls(controls: Vec<ControlInfo>) -> Vec<Control> {
+    controls
         .into_iter()
         .filter_map(|control| {
             let kind = match control.kind {
@@ -253,20 +269,29 @@ fn settings(path: &Path) -> ApiResult<DeviceSettings> {
                 menu,
             })
         })
-        .collect();
-    Ok(DeviceSettings {
-        video,
-        formats,
-        controls,
-    })
+        .collect()
 }
 
 #[tauri::command]
-pub async fn set_camera_control(path: PathBuf, id: u32, value: i32) -> ApiResult<DeviceSettings> {
+pub async fn set_camera_control(path: PathBuf, id: u32, value: i32) -> ApiResult<Vec<Control>> {
     tauri::async_runtime::spawn_blocking(move || {
         backend::set_scalar_control(&path, id, value)?;
-        settings(&path)
+        Ok(displayable_controls(backend::camera_controls(&path)?))
     })
     .await
     .map_err(ApiError::internal)?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Rate;
+
+    #[test]
+    fn preview_rate_preserves_the_fraction_reported_by_v4l2() {
+        let rate = Rate::from_period((1001, 30000)).unwrap();
+        assert_eq!(rate.interval, [1001, 30000]);
+        assert!((rate.fps - 29.97002997).abs() < 1e-8);
+        assert!(Rate::from_period((0, 30)).is_none());
+        assert!(Rate::from_period((1, 0)).is_none());
+    }
 }

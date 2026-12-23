@@ -7,13 +7,15 @@
         controls: Control[];
         lang: Lang;
         disabled: boolean;
-        onSet: (id: number, value: number) => Promise<boolean>;
+        onSet: (id: number, value: number) => Promise<Control | undefined>;
     } = $props();
 
     async function change(control: Control, input: HTMLInputElement | HTMLSelectElement, value: number) {
-        if (!(await onSet(control.id, value))) {
-            input.value = String(control.current ?? "");
-            if (input instanceof HTMLInputElement && input.type === "checkbox") input.checked = control.current === 1;
+        const { current } = (await onSet(control.id, value)) ?? control;
+        if (input instanceof HTMLInputElement && input.type === "checkbox") {
+            input.checked = current === 1;
+        } else {
+            input.value = String(current ?? "");
         }
     }
 </script>

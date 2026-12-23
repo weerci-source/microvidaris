@@ -1,7 +1,7 @@
 //! Linux adapter. Discovery uses sysfs and udev links; probe and capture use
 //! established userspace tools. No dependency on a fixed camera index.
 use crate::{
-    capabilities::DeviceCapabilities,
+    capabilities::{ControlInfo, DeviceCapabilities},
     error::{CaptureError, DeviceError, IoOperation, ToolError, ToolExitReason, UsageError},
     Error, Result,
 };
@@ -21,7 +21,8 @@ mod stream;
 
 #[cfg(target_pointer_width = "64")]
 pub use stream::{
-    set_scalar_control, start_capture_session, with_capture_session, CaptureRequest, CaptureSession,
+    discrete_frame_periods, set_scalar_control, start_capture_session, with_capture_session,
+    CaptureRequest, CaptureSession,
 };
 
 pub use crate::capabilities::DeviceInfo as VideoDevice;
@@ -236,9 +237,20 @@ pub fn capabilities(device: &Path) -> Result<DeviceCapabilities> {
         result.formats =
             report::formats(&query(device, "--list-formats-ext")?).map_err(invalid_report)?;
     }
-    result.controls =
-        report::controls(&query(device, "--list-ctrls-menus")?).map_err(invalid_report)?;
+    result.controls = read_camera_controls(device)?;
     Ok(result)
+}
+
+pub fn camera_controls(device: &Path) -> Result<Vec<ControlInfo>> {
+    validate_device(device)?;
+    read_camera_controls(device)
+}
+
+fn read_camera_controls(device: &Path) -> Result<Vec<ControlInfo>> {
+    report::controls(&query(device, "--list-ctrls-menus")?).map_err(|field| Error::Device {
+        path: device.to_owned(),
+        reason: DeviceError::InvalidCapabilities(field),
+    })
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

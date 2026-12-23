@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use microvidaris_v4l2::{combine, CaptureError as StreamError, Failure};
+use microvidaris_v4l2::{
+    combine, CaptureError as StreamError, DiscreteFramePeriods, Failure, FormatSize,
+};
 pub use microvidaris_v4l2::{CaptureRequest, CaptureSession};
 
 use crate::{
@@ -16,6 +18,15 @@ pub fn start_capture_session(path: &Path, request: CaptureRequest) -> Result<Cap
 pub fn set_scalar_control(path: &Path, id: u32, value: i32) -> Result<()> {
     super::validate_device(path)?;
     microvidaris_v4l2::set_scalar_control(path, id, value)
+        .map_err(|source| stream_error(path, source))
+}
+
+pub fn discrete_frame_periods(
+    path: &Path,
+    modes: impl IntoIterator<Item = FormatSize>,
+) -> Result<DiscreteFramePeriods> {
+    super::validate_device(path)?;
+    microvidaris_v4l2::discrete_frame_periods(path, modes)
         .map_err(|source| stream_error(path, source))
 }
 

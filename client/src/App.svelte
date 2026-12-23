@@ -4,7 +4,7 @@
     import Viewfinder from "./components/preview/Viewfinder.svelte";
     import Field from "./components/ui/Field.svelte";
     import Notice from "./components/ui/Notice.svelte";
-    import { camera, toApiError, type ApiError, type Device, type DeviceSettings, type Mode } from "./core/camera";
+    import { camera, toApiError, type ApiError, type Control, type Device, type DeviceSettings, type Mode } from "./core/camera";
     import { renderFrame } from "./core/frame";
     import { translate, type Lang } from "./core/i18n";
 
@@ -34,9 +34,10 @@
     const format = $derived(settings?.formats.find((candidate) => candidate.fourcc === fourcc));
     const size = $derived(format?.sizes[sizeIndex]);
     const rates = $derived(size?.kind === "discrete" ? size.rates : []);
+    const fpsFormat = $derived(new Intl.NumberFormat(lang, { maximumFractionDigits: 3 }));
     const empty = $derived(translate(lang, !path ? "preview_choose_device"
         : inspecting ? "preview_reading_device"
-        : phase === "starting" ? "preview_waiting_frame"
+        : phase === "starting" || phase === "running" ? "preview_waiting_frame"
         : settings && !settings.video ? "preview_no_video"
         : settings && !format ? "preview_no_format"
         : "preview_ready"));
@@ -105,19 +106,18 @@
         height = chosen?.kind === "range" ? chosen.min[1] : undefined;
     }
 
-    async function setControl(id: number, value: number): Promise<boolean> {
+    async function setControl(id: number, value: number): Promise<Control | undefined> {
         const revision = deviceRevision;
-        if (!settings || writing) return false;
+        if (!settings || writing) return;
         writing = true;
         error = null;
         try {
-            const result = await camera.control(path, id, value);
-            if (revision !== deviceRevision || !settings) return false;
-            settings = { ...settings, controls: result.controls };
-            return true;
+            const controls = await camera.control(path, id, value);
+            if (revision !== deviceRevision || !settings) return;
+            settings = { ...settings, controls };
+            return controls.find((control) => control.id === id);
         } catch (reason) {
             if (revision === deviceRevision) error = toApiError(reason);
-            return false;
         } finally {
             writing = false;
         }
@@ -268,7 +268,7 @@
                         <select id="rate" class="select" bind:value={rateIndex} disabled={active || !rates.length}>
                             <option value="">{translate(lang, "preview_auto")}</option>
                             {#each rates as rate, index}
-                                <option value={String(index)}>{translate(lang, "preview_fps", [rate.fps])}</option>
+                                <option value={String(index)}>{translate(lang, "preview_fps", [fpsFormat.format(rate.fps)])}</option>
                             {/each}
                         </select>
                     </Field>

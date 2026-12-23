@@ -65,9 +65,12 @@ export type PreviewStatus =
 export const camera = {
     list: () => call<Device[]>("list_devices"),
     inspect: (path: string) => call<DeviceSettings>("inspect_device", { path }),
-    control: (path: string, id: number, value: number) => call<DeviceSettings>("set_camera_control", { path, id, value }),
+    control: (path: string, id: number, value: number) => call<Control[]>("set_camera_control", { path, id, value }),
     start: (request: PreviewRequest) => call<number>("start_preview", { request }),
     stop: (id: number) => call<void>("stop_preview", { id }),
     status: (id: number) => call<PreviewStatus>("preview_status", { id }),
-    frame: (id: number) => call<ArrayBuffer>("preview_frame", { id }),
+    frame: async (id: number) => {
+        const bytes = await call<ArrayBuffer | number[]>("preview_frame", { id });
+        return Array.isArray(bytes) ? Uint8Array.from(bytes).buffer : bytes;
+    },
 };
