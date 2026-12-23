@@ -1,4 +1,5 @@
-import { invoke, isTauri } from "@tauri-apps/api/core";
+import { invoke, isTauri, type InvokeArgs, type InvokeOptions } from "@tauri-apps/api/core";
+import type { Lang } from "./i18n";
 
 export interface ApiError {
     code: string;
@@ -18,11 +19,11 @@ export function toApiError(error: unknown): ApiError {
     return { code: "internal", key: "client_internal_error", severity: "error", args: [] };
 }
 
-async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
+async function call<T>(command: string, args?: InvokeArgs, options?: InvokeOptions): Promise<T> {
     if (!isTauri()) {
         throw { code: "transport", key: "client_desktop_required", severity: "error", args: [] } satisfies ApiError;
     }
-    return invoke<T>(command, args);
+    return invoke<T>(command, args, options);
 }
 
 export interface Device { path: string; node: string; name: string }
@@ -73,4 +74,7 @@ export const camera = {
         const bytes = await call<ArrayBuffer | number[]>("preview_frame", { id });
         return Array.isArray(bytes) ? Uint8Array.from(bytes).buffer : bytes;
     },
+    savePhoto: (bytes: ArrayBuffer, lang: Lang) => call<string | null>("save_preview_photo", bytes, {
+        headers: { "X-Microvidaris-Language": lang },
+    }),
 };

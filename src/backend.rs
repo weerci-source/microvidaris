@@ -337,7 +337,8 @@ pub struct CaptureInfo {
     pub bytes: usize,
 }
 
-fn png_info(data: &[u8]) -> Result<CaptureInfo> {
+/// Reads the dimensions from the PNG header.
+pub fn png_info(data: &[u8]) -> Result<CaptureInfo> {
     if data.len() < 33
         || &data[..8] != b"\x89PNG\r\n\x1a\n"
         || &data[8..12] != b"\0\0\0\r"
@@ -421,6 +422,14 @@ fn save_new(output: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
+/// Writes an encoded PNG without replacing an existing file or following a symlink.
+pub fn save_png(output: &Path, data: &[u8]) -> Result<CaptureInfo> {
+    check_output_path(output)?;
+    let info = png_info(data)?;
+    save_new(output, data)?;
+    Ok(info)
+}
+
 pub fn capture(device: &Path, output: &Path, options: &CaptureOptions) -> Result<CaptureInfo> {
     options.validate()?;
     check_output_path(output)?;
@@ -431,9 +440,7 @@ pub fn capture(device: &Path, output: &Path, options: &CaptureOptions) -> Result
         20,
         Some(device),
     )?;
-    let info = png_info(&response.stdout)?;
-    save_new(output, &response.stdout)?;
-    Ok(info)
+    save_png(output, &response.stdout)
 }
 
 pub fn tool_versions() -> Vec<(&'static str, Result<String>)> {

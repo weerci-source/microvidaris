@@ -15,3 +15,4 @@ microvidaris = { path = "../.." }
 microvidaris-v4l2 = { path = "../../crates/native-v4l2" }
 serde = { version = "1.0.230", features = ["derive"] }
 tauri = "2.13.1"
+tauri-plugin-dialog = "2.9.0"

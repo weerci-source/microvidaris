@@ -21,6 +21,8 @@
     let inspecting = $state(false);
     let writing = $state(false);
     let error = $state<ApiError | null>(null);
+    let savingPhoto = $state(false);
+    let savedPhoto = $state<string | null>(null);
     let phase = $state<"idle" | "starting" | "running" | "stopping" | "stopped" | "failed">("idle");
     let session = $state<number | null>(null);
     let mode = $state<Mode | null>(null);
@@ -167,6 +169,25 @@
         }
     }
 
+    async function savePhoto() {
+        const frame = canvas;
+        if (!frame || !hasFrame || phase !== "running" || savingPhoto) return;
+        savingPhoto = true;
+        savedPhoto = null;
+        error = null;
+        try {
+            const photo = await new Promise<Blob | null>((resolve) => frame.toBlob(resolve, "image/png"));
+            if (!photo) {
+                throw { code: "capture", key: "photo_invalid_data", severity: "error", args: [] } satisfies ApiError;
+            }
+            savedPhoto = await camera.savePhoto(await photo.arrayBuffer(), lang);
+        } catch (reason) {
+            error = toApiError(reason);
+        } finally {
+            savingPhoto = false;
+        }
+    }
+
     async function poll(id: number, revision: number) {
         const current = () => mounted && session === id && streamRevision === revision;
         try {
@@ -292,6 +313,12 @@
                 <button class="btn primary" type="submit" disabled={!format || !settings?.video || writing || inspecting || listing}>
                     {translate(lang, "preview_start")}
                 </button>
+            {/if}
+            <button class="btn" type="button" disabled={phase !== "running" || !hasFrame || savingPhoto} onclick={savePhoto}>
+                {translate(lang, savingPhoto ? "photo_saving" : "photo_save")}
+            </button>
+            {#if savedPhoto}
+                <p class="muted" role="status">{translate(lang, "photo_saved", [savedPhoto])}</p>
             {/if}
         </form>
         {#if settings?.video}
