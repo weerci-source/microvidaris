@@ -5,7 +5,7 @@ use std::{
         Arc, Mutex,
     },
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 
 use microvidaris::{
@@ -38,8 +38,28 @@ struct Job {
 
 struct Snapshot {
     status: Status,
-    latest: Option<Arc<Vec<u8>>>,
+    latest: Option<PreviewFrame>,
     recording: Option<Recording>,
+}
+
+struct PreviewFrame {
+    sequence: u32,
+    received_unix_ms: u64,
+    bytes: Arc<Vec<u8>>,
+}
+
+impl PreviewFrame {
+    fn into_packet(self) -> Vec<u8> {
+        if self.bytes.is_empty() {
+            return Vec::new();
+        }
+        // Keep the frame number and receipt time attached to the exact byte payload.
+        let mut packet = Vec::with_capacity(12 + self.bytes.len());
+        packet.extend_from_slice(&self.sequence.to_le_bytes());
+        packet.extend_from_slice(&self.received_unix_ms.to_le_bytes());
+        packet.extend_from_slice(&self.bytes);
+        packet
+    }
 }
 
 impl Snapshot {
@@ -66,13 +86,13 @@ pub enum Status {
     Failed { error: ApiError },
 }
 
-#[derive(Clone, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 pub struct Mode {
-    width: u32,
-    height: u32,
-    fourcc: String,
-    stride: u32,
-    interval: Option<(u32, u32)>,
+    pub width: u32,
+    pub height: u32,
+    pub fourcc: String,
+    pub stride: u32,
+    pub interval: Option<(u32, u32)>,
 }
 
 #[derive(Deserialize)]
@@ -256,6 +276,11 @@ fn run(
             match session.next_frame(Duration::from_millis(150)) {
                 Ok(frame) => {
                     last_frame = Instant::now();
+                    let received_unix_ms = SystemTime::now()
+                        .duration_since(UNIX_EPOCH)
+                        .ok()
+                        .and_then(|time| u64::try_from(time.as_millis()).ok())
+                        .unwrap_or_default();
                     if let (Ok(mut snapshot), Some(plane)) =
                         (shared.lock(), frame.planes.into_iter().next())
                     {
@@ -263,7 +288,11 @@ fn run(
                         if let Some(recording) = snapshot.recording.as_mut() {
                             recording.push(frame.sequence, Arc::clone(&bytes));
                         }
-                        snapshot.latest = Some(bytes);
+                        snapshot.latest = Some(PreviewFrame {
+                            sequence: frame.sequence,
+                            received_unix_ms,
+                            bytes,
+                        });
                     }
                 }
                 Err(error)
@@ -298,8 +327,9 @@ pub fn preview_status(state: State<'_, Preview>, id: u32) -> ApiResult<PreviewSt
 pub fn preview_frame(state: State<'_, Preview>, id: u32) -> ApiResult<Response> {
     state.with_job(id, |job| {
         let latest = job.shared.lock().map_err(ApiError::internal)?.latest.take();
-        let bytes = latest.map(Arc::unwrap_or_clone).unwrap_or_default();
-        Ok(Response::new(bytes))
+        Ok(Response::new(
+            latest.map(PreviewFrame::into_packet).unwrap_or_default(),
+        ))
     })
 }
 
@@ -377,4 +407,32 @@ pub fn stop_preview(state: State<'_, Preview>, id: u32) -> ApiResult<()> {
         job.stop.store(true, Ordering::Relaxed);
         Ok(())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn preview_packet_prefix_matches_the_frame_payload() {
+        let frame = PreviewFrame {
+            sequence: 17,
+            received_unix_ms: 1798000000123,
+            bytes: Arc::new(vec![16, 128, 235, 128]),
+        };
+        let packet = frame.into_packet();
+        assert_eq!(&packet[..4], &17u32.to_le_bytes());
+        assert_eq!(&packet[4..12], &1798000000123u64.to_le_bytes());
+        assert_eq!(&packet[12..], &[16, 128, 235, 128]);
+    }
+
+    #[test]
+    fn empty_frame_keeps_the_empty_ipc_response() {
+        let frame = PreviewFrame {
+            sequence: 18,
+            received_unix_ms: 1798000000124,
+            bytes: Arc::new(Vec::new()),
+        };
+        assert!(frame.into_packet().is_empty());
+    }
 }

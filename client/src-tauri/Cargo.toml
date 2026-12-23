@@ -11,9 +11,14 @@ publish = false
 tauri-build = "2.8.1"
 
 [dependencies]
+crc32fast = "1.5.6"
 microvidaris = { path = "../.." }
 microvidaris-v4l2 = { path = "../../crates/native-v4l2" }
 serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
 tauri = "2.13.1"
 tauri-plugin-dialog = "2.9.0"
 tempfile = "3.27.0"
+
+[dev-dependencies]
+png = "0.18.1"

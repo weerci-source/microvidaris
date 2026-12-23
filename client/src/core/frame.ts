@@ -37,7 +37,7 @@ export function unpackFrame(mode: Mode, raw: Uint8Array): Uint8ClampedArray<Arra
     return output;
 }
 
-export async function renderFrame(canvas: HTMLCanvasElement, mode: Mode, bytes: ArrayBuffer, current: () => boolean): Promise<void> {
+export async function renderFrame(canvas: HTMLCanvasElement, mode: Mode, bytes: Uint8Array<ArrayBuffer>, current: () => boolean): Promise<void> {
     const context = canvas.getContext("2d");
     if (!context) throw new Error("Canvas unavailable");
     if (mode.fourcc === "MJPG" || mode.fourcc === "JPEG") {
@@ -51,7 +51,7 @@ export async function renderFrame(canvas: HTMLCanvasElement, mode: Mode, bytes: 
             image.close();
         }
     } else if (current()) {
-        const image = new ImageData(unpackFrame(mode, new Uint8Array(bytes)), mode.width, mode.height);
+        const image = new ImageData(unpackFrame(mode, bytes), mode.width, mode.height);
         resize(canvas, mode);
         context.putImageData(image, 0, 0);
     }

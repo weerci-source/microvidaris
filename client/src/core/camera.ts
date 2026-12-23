@@ -51,6 +51,11 @@ export interface Mode {
     stride: number;
     interval: [number, number] | null;
 }
+interface FrameMetadata { sequence: number; received_unix_ms: number | null }
+export interface PhotoMetadata extends FrameMetadata {
+    mode: Mode;
+    device_name: string | null;
+}
 export interface PreviewRequest {
     path: string;
     fourcc: string;
@@ -78,10 +83,25 @@ export const camera = {
     startRecording: (id: number, language: Lang) => call<boolean>("start_recording", { id, language }),
     stopRecording: (id: number) => call<void>("stop_recording", { id }),
     frame: async (id: number) => {
-        const bytes = await call<ArrayBuffer | number[]>("preview_frame", { id });
-        return Array.isArray(bytes) ? Uint8Array.from(bytes).buffer : bytes;
+        const result = await call<ArrayBuffer | number[]>("preview_frame", { id });
+        const packet = Array.isArray(result) ? Uint8Array.from(result).buffer : result;
+        if (packet.byteLength === 0) return null;
+        const header = new DataView(packet);
+        if (packet.byteLength <= 12) {
+            throw { code: "capture", key: "preview_frame_invalid", severity: "error", args: [] } satisfies ApiError;
+        }
+        return {
+            sequence: header.getUint32(0, true),
+            received_unix_ms: Number(header.getBigUint64(4, true)) || null,
+            bytes: new Uint8Array(packet, 12),
+        };
     },
-    savePhoto: (bytes: ArrayBuffer, lang: Lang) => call<string | null>("save_preview_photo", bytes, {
-        headers: { "X-Microvidaris-Language": lang },
-    }),
+    savePhoto: (bytes: ArrayBuffer, metadata: PhotoMetadata, lang: Lang) => {
+        const header = new TextEncoder().encode(JSON.stringify(metadata));
+        const packet = new Uint8Array(4 + header.byteLength + bytes.byteLength);
+        new DataView(packet.buffer).setUint32(0, header.byteLength, true);
+        packet.set(header, 4);
+        packet.set(new Uint8Array(bytes), 4 + header.byteLength);
+        return call<string | null>("save_preview_photo", packet, { headers: { "X-Microvidaris-Language": lang } });
+    },
 };

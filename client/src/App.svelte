@@ -4,7 +4,7 @@
     import Viewfinder from "./components/preview/Viewfinder.svelte";
     import Field from "./components/ui/Field.svelte";
     import Notice from "./components/ui/Notice.svelte";
-    import { camera, toApiError, type ApiError, type Control, type Device, type DeviceSettings, type Mode, type RecordingStatus } from "./core/camera";
+    import { camera, toApiError, type ApiError, type Control, type Device, type DeviceSettings, type Mode, type PhotoMetadata, type RecordingStatus } from "./core/camera";
     import { renderFrame } from "./core/frame";
     import { translate, type Lang } from "./core/i18n";
 
@@ -29,7 +29,8 @@
     let phase = $state<"idle" | "starting" | "running" | "stopping" | "stopped" | "failed">("idle");
     let session = $state<number | null>(null);
     let mode = $state<Mode | null>(null);
-    let hasFrame = $state(false);
+    let displayedFrame = $state.raw<PhotoMetadata | null>(null);
+    const hasFrame = $derived(displayedFrame !== null);
     let canvas: HTMLCanvasElement | undefined = $state(undefined);
     let deviceRevision = 0;
     let streamRevision = 0;
@@ -81,7 +82,7 @@
         settings = null;
         fourcc = "";
         phase = "idle";
-        hasFrame = false;
+        displayedFrame = null;
         mode = null;
         error = null;
         inspecting = value !== "";
@@ -134,8 +135,9 @@
         phase = "starting";
         error = null;
         mode = null;
-        hasFrame = false;
+        displayedFrame = null;
         recording = { state: "idle" };
+        const deviceName = devices.find((device) => device.path === path)?.name ?? null;
         try {
             const id = await camera.start({
                 path,
@@ -149,7 +151,7 @@
                 return;
             }
             session = id;
-            void poll(id, revision);
+            void poll(id, revision, deviceName);
         } catch (reason) {
             if (revision === streamRevision) {
                 phase = "failed";
@@ -175,7 +177,8 @@
 
     async function savePhoto() {
         const frame = canvas;
-        if (!frame || !hasFrame || phase !== "running" || savingPhoto) return;
+        const metadata = displayedFrame;
+        if (!frame || !metadata || phase !== "running" || savingPhoto) return;
         savingPhoto = true;
         savedPhoto = null;
         error = null;
@@ -184,7 +187,7 @@
             if (!photo) {
                 throw { code: "capture", key: "photo_invalid_data", severity: "error", args: [] } satisfies ApiError;
             }
-            savedPhoto = await camera.savePhoto(await photo.arrayBuffer(), lang);
+            savedPhoto = await camera.savePhoto(await photo.arrayBuffer(), metadata, lang);
         } catch (reason) {
             error = toApiError(reason);
         } finally {
@@ -210,7 +213,7 @@
         }
     }
 
-    async function poll(id: number, revision: number) {
+    async function poll(id: number, revision: number, deviceName: string | null) {
         const current = () => mounted && session === id && streamRevision === revision;
         try {
             while (current()) {
@@ -232,12 +235,19 @@
                 if (status.state === "running" && phase !== "stopping") {
                     if (!mode) mode = status.mode;
                     phase = "running";
-                    const bytes = await camera.frame(id);
+                    const frame = await camera.frame(id);
                     if (!current()) return;
-                    if (bytes.byteLength && canvas && phase === "running") {
+                    if (frame && canvas && phase === "running") {
                         try {
-                            await renderFrame(canvas, status.mode, bytes, () => current() && phase === "running");
-                            if (current() && phase === "running") hasFrame = true;
+                            await renderFrame(canvas, status.mode, frame.bytes, () => current() && phase === "running");
+                            if (current() && phase === "running") {
+                                displayedFrame = {
+                                    mode: status.mode,
+                                    sequence: frame.sequence,
+                                    received_unix_ms: frame.received_unix_ms,
+                                    device_name: deviceName,
+                                };
+                            }
                         } catch {
                             throw { code: "capture", key: "preview_frame_invalid", severity: "error", args: [] } satisfies ApiError;
                         }

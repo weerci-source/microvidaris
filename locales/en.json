@@ -113,6 +113,7 @@
     "photo_saving": "Saving snapshot…",
     "photo_saved": "Snapshot saved as {0}",
     "photo_invalid_data": "Could not prepare the snapshot as a PNG image",
+    "photo_invalid_metadata": "The snapshot does not match the capture settings. Take a new snapshot",
     "recording_start": "Record video",
     "recording_stop": "Stop recording",
     "recording_active": "Recording video",

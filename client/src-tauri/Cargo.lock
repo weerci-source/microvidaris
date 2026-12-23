@@ -1665,9 +1665,12 @@ dependencies = [
 name = "microvidaris-desktop"
 version = "0.1.0"
 dependencies = [
+ "crc32fast",
  "microvidaris",
  "microvidaris-v4l2",
+ "png",
  "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-dialog",
