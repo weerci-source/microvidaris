@@ -4,7 +4,7 @@
     import Viewfinder from "./components/preview/Viewfinder.svelte";
     import Field from "./components/ui/Field.svelte";
     import Notice from "./components/ui/Notice.svelte";
-    import { camera, toApiError, type ApiError, type Control, type Device, type DeviceSettings, type Mode } from "./core/camera";
+    import { camera, toApiError, type ApiError, type Control, type Device, type DeviceSettings, type Mode, type RecordingStatus } from "./core/camera";
     import { renderFrame } from "./core/frame";
     import { translate, type Lang } from "./core/i18n";
 
@@ -23,6 +23,9 @@
     let error = $state<ApiError | null>(null);
     let savingPhoto = $state(false);
     let savedPhoto = $state<string | null>(null);
+    let recording = $state<RecordingStatus>({ state: "idle" });
+    let changingRecording = $state(false);
+    const finishingVideo = $derived(recording.state === "finishing");
     let phase = $state<"idle" | "starting" | "running" | "stopping" | "stopped" | "failed">("idle");
     let session = $state<number | null>(null);
     let mode = $state<Mode | null>(null);
@@ -126,12 +129,13 @@
     }
 
     async function start() {
-        if (active || !path || !format || !settings?.video) return;
+        if (active || finishingVideo || !path || !format || !settings?.video) return;
         const revision = ++streamRevision;
         phase = "starting";
         error = null;
         mode = null;
         hasFrame = false;
+        recording = { state: "idle" };
         try {
             const id = await camera.start({
                 path,
@@ -188,17 +192,42 @@
         }
     }
 
+    async function toggleRecording() {
+        const id = session;
+        if (id === null || changingRecording || finishingVideo || phase !== "running") return;
+        changingRecording = true;
+        error = null;
+        try {
+            if (recording.state === "recording") {
+                await camera.stopRecording(id);
+            } else {
+                await camera.startRecording(id, lang);
+            }
+        } catch (reason) {
+            error = toApiError(reason);
+        } finally {
+            changingRecording = false;
+        }
+    }
+
     async function poll(id: number, revision: number) {
         const current = () => mounted && session === id && streamRevision === revision;
         try {
             while (current()) {
                 const status = await camera.status(id);
                 if (!current()) return;
+                const nextRecording: RecordingStatus = status.recording ?? { state: "idle" };
+                if (nextRecording.state === "failed" && (recording.state !== "failed" || recording.error.request_id !== nextRecording.error.request_id)) {
+                    error = nextRecording.error;
+                }
+                recording = nextRecording;
                 if (status.state === "stopped" || status.state === "failed") {
-                    session = null;
+                    if (status.state === "failed" && phase !== "failed") error = status.error;
                     phase = status.state;
-                    if (status.state === "failed") error = status.error;
-                    return;
+                    if (nextRecording.state !== "recording" && nextRecording.state !== "finishing") {
+                        session = null;
+                        return;
+                    }
                 }
                 if (status.state === "running" && phase !== "stopping") {
                     if (!mode) mode = status.mode;
@@ -252,12 +281,12 @@
         <form class="pane setup" onsubmit={(event) => { event.preventDefault(); void start(); }}>
             <header class="pane-heading">
                 <h2>{translate(lang, "preview_settings")}</h2>
-                <button class="btn quiet" type="button" disabled={active || inspecting || listing || writing} onclick={refresh}>
+                <button class="btn quiet" type="button" disabled={active || finishingVideo || inspecting || listing || writing} onclick={refresh}>
                     {translate(lang, listing ? "preview_refreshing" : "preview_refresh")}
                 </button>
             </header>
             <Field id="device" label={translate(lang, "preview_device")}>
-                <select id="device" class="select" value={path} disabled={active || listing || writing}
+                <select id="device" class="select" value={path} disabled={active || finishingVideo || listing || writing}
                         onchange={(event) => selectDevice(event.currentTarget.value)}>
                     <option value="">{translate(lang, !devices.length && !listing ? "preview_no_devices" : "preview_select")}</option>
                     {#each devices as device (device.path)}
@@ -310,7 +339,7 @@
                     {translate(lang, "preview_stop")}
                 </button>
             {:else}
-                <button class="btn primary" type="submit" disabled={!format || !settings?.video || writing || inspecting || listing}>
+                <button class="btn primary" type="submit" disabled={!format || !settings?.video || writing || inspecting || listing || finishingVideo}>
                     {translate(lang, "preview_start")}
                 </button>
             {/if}
@@ -319,6 +348,14 @@
             </button>
             {#if savedPhoto}
                 <p class="muted" role="status">{translate(lang, "photo_saved", [savedPhoto])}</p>
+            {/if}
+            <button class="btn" type="button" disabled={phase !== "running" || !hasFrame || changingRecording || finishingVideo} onclick={toggleRecording}>
+                {translate(lang, recording.state === "recording" ? "recording_stop" : finishingVideo ? "recording_finishing" : "recording_start")}
+            </button>
+            {#if recording.state === "recording"}
+                <p class="muted" role="status">{translate(lang, "recording_active")}</p>
+            {:else if recording.state === "saved"}
+                <p class="muted" role="status">{translate(lang, "recording_saved", [recording.filename])}</p>
             {/if}
         </form>
         {#if settings?.video}

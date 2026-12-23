@@ -22,6 +22,11 @@ pub struct ApiError {
 }
 
 impl ApiError {
+    #[cfg(test)]
+    pub(crate) fn key(&self) -> &'static str {
+        self.key
+    }
+
     pub fn new(code: &'static str, key: &'static str) -> Self {
         static NEXT_REQUEST_ID: AtomicU64 = AtomicU64::new(1);
         Self {
@@ -34,7 +39,15 @@ impl ApiError {
     }
 
     pub fn internal(source: impl std::fmt::Display) -> Self {
-        let error = Self::new("internal", "internal_error");
+        Self::diagnostic("internal", "internal_error", source)
+    }
+
+    pub fn diagnostic(
+        code: &'static str,
+        key: &'static str,
+        source: impl std::fmt::Display,
+    ) -> Self {
+        let error = Self::new(code, key);
         eprintln!("request {}: {source}", error.request_id);
         error
     }

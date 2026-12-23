@@ -8,16 +8,24 @@ use std::{
     time::{Duration, Instant},
 };
 
-use microvidaris::backend::{self, CaptureRequest};
+use microvidaris::{
+    backend::{self, CaptureRequest},
+    locale::Locale,
+};
 use microvidaris_v4l2::{CaptureError, CaptureMode, Failure};
 use serde::{Deserialize, Serialize};
-use tauri::{ipc::Response, State};
+use tauri::{ipc::Response, Manager, State, WebviewWindow};
+use tauri_plugin_dialog::DialogExt;
 
-use crate::api::{ApiError, ApiResult};
+use crate::{
+    api::{ApiError, ApiResult},
+    recording::{Input, Recording, RecordingStatus},
+};
 
 #[derive(Default)]
 pub struct Preview {
     next_id: AtomicU32,
+    closing: AtomicBool,
     job: Mutex<Option<Job>>,
 }
 
@@ -30,7 +38,23 @@ struct Job {
 
 struct Snapshot {
     status: Status,
-    latest: Option<Vec<u8>>,
+    latest: Option<Arc<Vec<u8>>>,
+    recording: Option<Recording>,
+}
+
+impl Snapshot {
+    fn recording_status(&mut self) -> RecordingStatus {
+        self.recording
+            .as_mut()
+            .map_or(RecordingStatus::Idle, Recording::status)
+    }
+}
+
+#[derive(Serialize)]
+pub struct PreviewStatus {
+    #[serde(flatten)]
+    capture: Status,
+    recording: RecordingStatus,
 }
 
 #[derive(Clone, Serialize)]
@@ -100,13 +124,41 @@ impl Preview {
             .ok_or_else(|| ApiError::new("capture", "preview_session_ended"))?;
         use_job(current)
     }
+}
 
-    pub fn cancel(&self) {
-        if let Ok(job) = self.job.lock() {
-            if let Some(job) = job.as_ref() {
-                job.stop.store(true, Ordering::Relaxed);
-            }
+pub fn close_requested(window: &tauri::Window, request: &tauri::CloseRequestApi) {
+    let state = window.state::<Preview>();
+    let Ok(slot) = state.job.lock() else { return };
+    let Some(job) = slot.as_ref() else { return };
+    job.stop.store(true, Ordering::Relaxed);
+    let Ok(mut snapshot) = job.shared.lock() else {
+        return;
+    };
+    if matches!(
+        snapshot.recording_status(),
+        RecordingStatus::Recording | RecordingStatus::Finishing
+    ) {
+        request.prevent_close();
+        if state.closing.swap(true, Ordering::Relaxed) {
+            return;
         }
+        if let Some(recording) = snapshot.recording.as_mut() {
+            recording.finish();
+        }
+        let window = window.clone();
+        let shared = Arc::clone(&job.shared);
+        tauri::async_runtime::spawn_blocking(move || {
+            loop {
+                let pending = shared.lock().is_ok_and(|mut snapshot| {
+                    matches!(snapshot.recording_status(), RecordingStatus::Finishing)
+                });
+                if !pending {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(40));
+            }
+            let _ = window.destroy();
+        });
     }
 }
 
@@ -134,11 +186,16 @@ pub fn start_preview(state: State<'_, Preview>, request: Request) -> ApiResult<u
     if slot.as_ref().is_some_and(|job| !job.worker.is_finished()) {
         return Err(ApiError::new("device", "device_busy"));
     }
+    if let Some(job) = slot.as_ref() {
+        let mut snapshot = job.shared.lock().map_err(ApiError::internal)?;
+        ensure_recording_idle(&mut snapshot)?;
+    }
     let id = state.next_id.fetch_add(1, Ordering::Relaxed);
     let stop = Arc::new(AtomicBool::new(false));
     let shared = Arc::new(Mutex::new(Snapshot {
         status: Status::Starting,
         latest: None,
+        recording: None,
     }));
     let worker_stop = Arc::clone(&stop);
     let worker_state = Arc::clone(&shared);
@@ -152,6 +209,12 @@ pub fn start_preview(state: State<'_, Preview>, request: Request) -> ApiResult<u
         .spawn(move || {
             let outcome = run(&request.path, capture, &worker_stop, &worker_state);
             if let Ok(mut snapshot) = worker_state.lock() {
+                if let Some(recording) = snapshot.recording.as_mut() {
+                    match &outcome {
+                        Ok(()) => recording.finish(),
+                        Err(_) => recording.abort("recording_interrupted"),
+                    }
+                }
                 snapshot.status = match outcome {
                     Ok(()) => Status::Stopped,
                     Err(error) => Status::Failed { error },
@@ -196,7 +259,11 @@ fn run(
                     if let (Ok(mut snapshot), Some(plane)) =
                         (shared.lock(), frame.planes.into_iter().next())
                     {
-                        snapshot.latest = Some(plane.bytes);
+                        let bytes = Arc::new(plane.bytes);
+                        if let Some(recording) = snapshot.recording.as_mut() {
+                            recording.push(frame.sequence, Arc::clone(&bytes));
+                        }
+                        snapshot.latest = Some(bytes);
                     }
                 }
                 Err(error)
@@ -210,34 +277,97 @@ fn run(
 }
 
 #[tauri::command]
-pub fn preview_status(state: State<'_, Preview>, id: u32) -> ApiResult<Status> {
+pub fn preview_status(state: State<'_, Preview>, id: u32) -> ApiResult<PreviewStatus> {
     state.with_job(id, |job| {
-        let status = job
-            .shared
-            .lock()
-            .map_err(ApiError::internal)?
-            .status
-            .clone();
-        if job.worker.is_finished() && matches!(status, Status::Starting | Status::Running { .. }) {
+        let mut snapshot = job.shared.lock().map_err(ApiError::internal)?;
+        let capture = snapshot.status.clone();
+        if job.worker.is_finished() && matches!(capture, Status::Starting | Status::Running { .. })
+        {
             return Err(ApiError::internal(
                 "preview worker stopped without a terminal state",
             ));
         }
-        Ok(status)
+        Ok(PreviewStatus {
+            capture,
+            recording: snapshot.recording_status(),
+        })
     })
 }
 
 #[tauri::command]
 pub fn preview_frame(state: State<'_, Preview>, id: u32) -> ApiResult<Response> {
     state.with_job(id, |job| {
-        let bytes = job
-            .shared
-            .lock()
-            .map_err(ApiError::internal)?
-            .latest
-            .take()
-            .unwrap_or_default();
+        let latest = job.shared.lock().map_err(ApiError::internal)?.latest.take();
+        let bytes = latest.map(Arc::unwrap_or_clone).unwrap_or_default();
         Ok(Response::new(bytes))
+    })
+}
+
+fn ensure_recording_idle(snapshot: &mut Snapshot) -> ApiResult<()> {
+    match snapshot.recording_status() {
+        RecordingStatus::Recording | RecordingStatus::Finishing => {
+            Err(ApiError::new("capture", "recording_busy"))
+        }
+        _ => Ok(()),
+    }
+}
+
+#[tauri::command]
+pub async fn start_recording(window: WebviewWindow, id: u32, language: String) -> ApiResult<bool> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = window.state::<Preview>();
+        let read_mode = |snapshot: &mut Snapshot| {
+            ensure_recording_idle(snapshot)?;
+            match &snapshot.status {
+                Status::Running { mode } => Input::new(
+                    mode.width,
+                    mode.height,
+                    mode.stride,
+                    &mode.fourcc,
+                    mode.interval,
+                ),
+                _ => Err(ApiError::new("capture", "preview_session_ended")),
+            }
+        };
+        state.with_job(id, |job| {
+            let mut snapshot = job.shared.lock().map_err(ApiError::internal)?;
+            read_mode(&mut snapshot).map(|_| ())
+        })?;
+        let locale = Locale::from_name(&language);
+        let selection = window
+            .dialog()
+            .file()
+            .set_parent(&window)
+            .set_title(locale.translate("recording_start", &[]))
+            .set_file_name("microvidaris.mkv")
+            .add_filter("Matroska", &["mkv"])
+            .blocking_save_file();
+        let Some(selection) = selection else {
+            return Ok(false);
+        };
+        let path = selection.into_path().map_err(ApiError::internal)?;
+        state.with_job(id, |job| {
+            let mut snapshot = job.shared.lock().map_err(ApiError::internal)?;
+            if job.stop.load(Ordering::Relaxed) {
+                return Err(ApiError::new("capture", "preview_session_ended"));
+            }
+            let input = read_mode(&mut snapshot)?;
+            snapshot.recording = Some(Recording::start(path, input)?);
+            Ok(true)
+        })
+    })
+    .await
+    .map_err(ApiError::internal)?
+}
+
+#[tauri::command]
+pub fn stop_recording(state: State<'_, Preview>, id: u32) -> ApiResult<()> {
+    state.with_job(id, |job| {
+        let mut snapshot = job.shared.lock().map_err(ApiError::internal)?;
+        if let Some(recording) = snapshot.recording.as_mut() {
+            recording.finish();
+        }
+        Ok(())
     })
 }
 

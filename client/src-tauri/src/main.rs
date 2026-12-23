@@ -3,8 +3,7 @@
 mod api;
 mod photo;
 mod preview;
-
-use tauri::Manager;
+mod recording;
 
 fn main() -> Result<(), tauri::Error> {
     tauri::Builder::default()
@@ -19,12 +18,12 @@ fn main() -> Result<(), tauri::Error> {
             preview::preview_status,
             preview::preview_frame,
             preview::stop_preview,
+            preview::start_recording,
+            preview::stop_recording,
         ])
         .on_window_event(|window, event| {
-            if window.label() == "main"
-                && matches!(event, tauri::WindowEvent::CloseRequested { .. })
-            {
-                window.state::<preview::Preview>().cancel();
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                preview::close_requested(window, api);
             }
         })
         .run(tauri::generate_context!())

@@ -58,10 +58,15 @@ export interface PreviewRequest {
     height?: number;
     interval?: [number, number];
 }
-export type PreviewStatus =
+export type RecordingStatus =
+    | { state: "idle" | "recording" | "finishing" }
+    | { state: "saved"; filename: string }
+    | { state: "failed"; error: ApiError };
+export type PreviewStatus = (
     | { state: "starting" | "stopped" }
     | { state: "running"; mode: Mode }
-    | { state: "failed"; error: ApiError };
+    | { state: "failed"; error: ApiError }
+) & { recording: RecordingStatus };
 
 export const camera = {
     list: () => call<Device[]>("list_devices"),
@@ -70,6 +75,8 @@ export const camera = {
     start: (request: PreviewRequest) => call<number>("start_preview", { request }),
     stop: (id: number) => call<void>("stop_preview", { id }),
     status: (id: number) => call<PreviewStatus>("preview_status", { id }),
+    startRecording: (id: number, language: Lang) => call<boolean>("start_recording", { id, language }),
+    stopRecording: (id: number) => call<void>("stop_recording", { id }),
     frame: async (id: number) => {
         const bytes = await call<ArrayBuffer | number[]>("preview_frame", { id });
         return Array.isArray(bytes) ? Uint8Array.from(bytes).buffer : bytes;
